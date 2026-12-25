@@ -6,8 +6,8 @@ Plots shadows of a 3D trajectory onto the enclosing axis panes.
 
 `mode` = `:projection`: The shadowing mode
 
-`swapshadows` = `automatic`: The pane that receives each shadow: `true` is the upper limit of that
-axis, `false` the lower.
+`swapshadows` = `automatic`: The pane that receives each shadow: `true` is the upper of the `limits`
+of that axis, `false` the lower.
 
 Can be:
 
@@ -27,7 +27,7 @@ _Other attributes are shared with `Makie.Lines`._
     """The shadowing mode"""
     mode = :projection
 
-    """Whether to swap the axes for each shadow"""
+    """The pane that receives each shadow: the upper (`true`) or lower (`false`) of its `limits`"""
     swapshadows = automatic
 
     """The targeted axis limits"""

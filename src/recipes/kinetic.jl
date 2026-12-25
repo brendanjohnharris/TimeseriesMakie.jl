@@ -345,8 +345,8 @@ the other, round the near cap, with a fan at each vertex on whichever side the t
 Filled by the nonzero winding rule, a ring that crosses itself fills its union, so a turn
 tighter than the half width, or a path that doubles back over itself, stays solid.
 
-This is [`strokemesh`](@ref) without the interior edges, which is what lets CairoMakie
-anti-alias it: it paints a mesh through a Cairo mesh pattern, which is not anti-aliased, while
+This is [`strokemesh`](@ref) without the interior edges, which is what lets CairoMakie before
+0.15.16 anti-alias it: it paints a mesh through a Cairo mesh pattern, which is not anti-aliased, while
 a filled path is. The cost is that one ring carries one colour.
 """
 function strokeoutline(P::AbstractVector{<:Point2}, w::AbstractVector)
@@ -447,8 +447,8 @@ function Makie.plot!(plot::Kinetic{<:Tuple{<:Vector{<:Point{2, T}}}}) where {T <
     elseif geometry === :lines
         lines!(plot, plot.attributes, plot.x; linewidth = plot.pointwidths, rasterize)
     elseif geometry === :mesh
-        # A single closed outline has no interior edges, so CairoMakie anti-aliases it; it
-        # paints a mesh through a Cairo mesh pattern, which it does not. One ring carries one
+        # A single closed outline has no interior edges, so CairoMakie anti-aliases it; before
+        # 0.15.16, it paints a mesh through a Cairo mesh pattern, which it does not. One ring carries one
         # colour, though, so a per-point colour still needs the triangles. Read once, like
         # `geometry` above.
         c = plot.color[]
