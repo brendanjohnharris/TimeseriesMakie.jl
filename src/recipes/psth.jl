@@ -9,9 +9,9 @@ Peri-stimulus time histogram: bin spike `times` into a histogram of population a
 - `binwidth` = `automatic`: bin width in time units (`automatic` uses the time range / 50).
 
 - `normalization` = `:rate`: `:count` (spikes per bin) or `:rate` (spikes per unit time). With
-  `nneurons` set, the rate is additionally divided by the neuron count (a per-neuron rate).
+  `nneurons` set, either is additionally divided by the neuron count (a per-neuron rate or count).
 
-- `nneurons` = `automatic`: divide the rate by this many neurons (per-neuron normalisation).
+- `nneurons` = `automatic`: divide the heights by this many neurons (per-neuron normalisation).
 
 _Other attributes are shared with `Makie.BarPlot`._
 """

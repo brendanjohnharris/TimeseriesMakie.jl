@@ -1,6 +1,11 @@
 import TimeseriesTools: findmaxima, peakproms
 import TimeseriesTools: median, quantile
 
+"""
+    spectrumplot(f, s; kwargs...)
+
+The method behind [`TimeseriesMakie.spectrumplot`](@ref), for the frequencies `f` and the values `s`.
+"""
 @recipe SpectrumPlot (f, s) begin
     cycle = [:color]
 

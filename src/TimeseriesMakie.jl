@@ -79,19 +79,21 @@ Given two arguments, `f` holds the frequencies and `s` the spectral density.
 - `peaks` = `false`: mark prominent peaks. `true` marks every one found, an `Int` the `n` most
   prominent, and a `Real` those whose prominence exceeds that fraction of their height.
 
-- `pwindow` = `10`: the neighbourhood, in samples, over which a peak must be maximal. A noisy
-  or finely resolved spectrum usually needs a smaller value than the default.
+- `pwindow` = `10`: the number of samples on either side over which a peak must be the largest
+  value. A coarse spectrum needs a smaller value than the default; a noisy or finely resolved
+  one may need a larger value.
 
-- `annotate` = `false`: label the marked peaks. `true` prints their coordinates; a function,
-  or a tuple of one per coordinate, formats them. `textformat` post-processes that tuple.
+- `annotate` = `false`: label the marked peaks. `true` prints their frequencies, and a function
+  formats them; a tuple of two functions prints and formats both coordinates. `textformat`
+  post-processes that tuple.
 
 - `nonnegative` = `true`: drop non-positive frequencies and densities, which a log axis cannot
   show.
 
 - `average` = `median` and `width` = `(q₀.₂₅, q₀.₇₅)`: how a multivariate spectrum is reduced
-  to a line and a band. `width` takes a number (a symmetric width), a pair of numbers, a
-  function of each frequency's values, or a pair of such functions. `bandalpha` and
-  `bandcolor` style the result.
+  to a line and a band. `width` takes a number (the full width of the band), a pair of numbers
+  (the distances below and above the line), or a pair of functions of each frequency's values
+  (the lower and upper bounds). `bandalpha` and `bandcolor` style the result.
 
 _Other attributes are shared with `Makie.Lines`, `Makie.Scatter`, `Makie.Band` and
 `Makie.Text`._

@@ -4,12 +4,12 @@ using LinearAlgebra
     trajectory(x, y, [z]; kwargs...)
 Plots a colored trajectory in 2D or 3D space.
 
-## Key attribtues:
+## Key attributes:
 
 `color` = `:speed`: The coloring method for the trajectory.
 
 Can be one of:
-- `:speed`: Color by speed along the trajectory
+- `:speed`: Color by the distance between consecutive points
 - `:time`: Color by time index
 - `<: AbstractVector`: Color by a custom vector of values
 - `Union{<:Symbol, <:Colorant}`: Color by a fixed color
