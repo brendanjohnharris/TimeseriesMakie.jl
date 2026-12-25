@@ -6,11 +6,12 @@ Plot the columns of `Z` over the domain `x`, colored by `y`.
 
 - `linecolor` = `automatic`: Sets the color of the traces.
 
-- `spacing` = `0`: The spacing between traces.
+- `spacing` = `0`: The spacing between traces. Can be a number in data space, or one of the
+  following modes:
 
-Can be a number in data space, or one of the following modes:
-    - `:even`: Even spacing equal to the greatest difference between traces.
-    - `:close`: Successive traces are spaced by the smallest difference between them.
+    - `:even`: The same step between all traces, equal to the largest `minimum(next) - maximum(previous)`
+      of any two neighbors. A negative step, for traces that overlap, stacks them downwards.
+    - `:close`: With `offset = 1`, each trace is placed just above the previous one, so that the two touch.
 
 - `offset` = `1`: The offset factor (offset * spacing)
 

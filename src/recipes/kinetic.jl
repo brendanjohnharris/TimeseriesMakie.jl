@@ -41,7 +41,7 @@ no effect.
 - `:mesh` - a stroke built in pixel space. Continuous taper, uniform transparency and a width
   isotropic in pixels on any axis, on every backend; caps and joins are always round. A uniform
   colour draws as a single filled outline, which CairoMakie anti-aliases; a per-point colour
-  needs triangles, which it paints through a Cairo mesh pattern and leaves with hard edges
+  needs triangles, which CairoMakie before 0.15.16 leaves with hard edges
 - `:lines` - a single `lines` carrying one width per point. Renders as `:mesh` does on GLMakie
   and WGLMakie, which stroke a varying width natively; CairoMakie cannot, and errors
 - `:segments` - a `linesegments` with one width per segment, hiding the joints behind `linecap`.
@@ -345,8 +345,8 @@ the other, round the near cap, with a fan at each vertex on whichever side the t
 Filled by the nonzero winding rule, a ring that crosses itself fills its union, so a turn
 tighter than the half width, or a path that doubles back over itself, stays solid.
 
-This is [`strokemesh`](@ref) without the interior edges, which is what lets CairoMakie
-anti-alias it: it paints a mesh through a Cairo mesh pattern, which is not anti-aliased, while
+This is [`strokemesh`](@ref) without the interior edges, which is what lets CairoMakie before
+0.15.16 anti-alias it: it paints a mesh through a Cairo mesh pattern, which is not anti-aliased, while
 a filled path is. The cost is that one ring carries one colour.
 """
 function strokeoutline(P::AbstractVector{<:Point2}, w::AbstractVector)
@@ -447,8 +447,8 @@ function Makie.plot!(plot::Kinetic{<:Tuple{<:Vector{<:Point{2, T}}}}) where {T <
     elseif geometry === :lines
         lines!(plot, plot.attributes, plot.x; linewidth = plot.pointwidths, rasterize)
     elseif geometry === :mesh
-        # A single closed outline has no interior edges, so CairoMakie anti-aliases it; it
-        # paints a mesh through a Cairo mesh pattern, which it does not. One ring carries one
+        # A single closed outline has no interior edges, so CairoMakie anti-aliases it; before
+        # 0.15.16, it paints a mesh through a Cairo mesh pattern, which it does not. One ring carries one
         # colour, though, so a per-point colour still needs the triangles. Read once, like
         # `geometry` above.
         c = plot.color[]

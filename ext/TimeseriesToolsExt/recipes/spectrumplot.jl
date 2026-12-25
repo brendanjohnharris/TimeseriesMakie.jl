@@ -1,22 +1,27 @@
 import TimeseriesTools: findmaxima, peakproms
 import TimeseriesTools: median, quantile
 
+"""
+    spectrumplot(f, s; kwargs...)
+
+The method behind [`TimeseriesMakie.spectrumplot`](@ref), for the frequencies `f` and the values `s`.
+"""
 @recipe SpectrumPlot (f, s) begin
     cycle = [:color]
 
     "Mark the prominent peaks?"
     peaks = false
 
-    "Window size for peak finding"
+    "Number of samples on either side over which a peak must be the largest value"
     pwindow = 10
 
-    "Annotate peak values?"
+    "Label the marked peaks?"
     annotate = false
 
-    "Formatter for peak text numbers"
+    "Function applied to the tuple of formatters in `annotate`"
     textformat = identity
 
-    "Whether to filter non-negative points"
+    "Drop the points whose frequency or density is not positive?"
     nonnegative = true
 
     """The width or bounds of the error ribbon for multivariate spectra"""
