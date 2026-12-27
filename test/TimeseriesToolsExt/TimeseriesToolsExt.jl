@@ -81,6 +81,8 @@ end
     # * Trajectory
     p = @test_nowarn TimeseriesMakie.trajectory(x, y)
     @test p.plot isa Trajectory
+    @test length(p.plot.parsed_color[]) == length(x) # an error in a node shows only when it is read
     p = @test_nowarn TimeseriesMakie.trajectory(x, y, z)
     @test p.plot isa Trajectory
+    @test length(p.plot.parsed_color[]) == length(x)
 end

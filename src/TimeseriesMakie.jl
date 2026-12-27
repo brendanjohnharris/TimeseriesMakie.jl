@@ -60,7 +60,7 @@ function zippoints(coords...)
         u = unit(eltype(first(coords)))
         coords = map(c -> uconvert.(u, c), coords)
     end
-    return Point{length(coords)}.(zip(map(c -> ustrip.(c), coords)...))
+    return collect(Point{length(coords)}.(zip(map(c -> ustrip.(c), coords)...))) # a plain vector, also from a `ToolsArray`
 end
 
 "The times in one element of a vector of spike trains."
