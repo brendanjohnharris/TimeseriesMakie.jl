@@ -51,6 +51,8 @@ The method behind [`TimeseriesMakie.spectrumplot`](@ref), for the frequencies `f
     )...
 end
 
+Makie.conversion_trait(::Type{<:SpectrumPlot}) = TimeseriesMakie.PairedArguments()
+
 "A `width` as plain numbers in the unit `u`, since `band!` supports neither units nor a `ToolsArray`."
 plainwidth(width, u) = width
 plainwidth(width::Quantity, u) = ustrip(u, width)
@@ -71,6 +73,7 @@ function Makie.plot!(
     ) do f, s, nn, average, width
         if size(s, 2) == 1 # We are ok with units, no band
             doband = false
+            eltype(s) <: Quantity && (width = nothing)
         else
             doband = true
             width = plainwidth(width, unit(eltype(s)))

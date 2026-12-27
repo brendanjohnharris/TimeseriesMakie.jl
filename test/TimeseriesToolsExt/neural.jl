@@ -20,6 +20,15 @@
         @test p isa TimeseriesMakie.RateMap
         @test size(p.Z[]) == (nT ÷ 5, nN)
     end
+
+    ts = (1:3)u"s"
+    S = ToolsArray(Bool[1 0 1; 0 0 0], (Var([10, 20]), 𝑡(ts)))
+    for spikes in (S, permutedims(S))
+        @test spikeraster(spikes; sortby = first).plot.ys[] == [2, 2]
+    end
+    @test Makie.colorbuffer(spikeraster(ts, [1, 2, 1])) isa AbstractMatrix
+    @test Makie.colorbuffer(ratemap(ts, parent(S))) isa AbstractMatrix
+    @test_throws "DimensionError" ratemap(Quantity{Float64}[1u"s", 2000u"ms", 3u"s"], parent(S)) # not at 1, 2000, and 3
 end
 
 @testitem "Tools spike trains" setup = [ToolsSetup] begin

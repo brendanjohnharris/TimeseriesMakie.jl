@@ -21,6 +21,8 @@ _Other attributes are shared with `Makie.Heatmap`._
     get_drop_attrs(Heatmap, [])...
 end
 
+Makie.conversion_trait(::Type{<:RateMap}) = PairedArguments()
+
 function Makie.plot!(plot::RateMap{<:Tuple{<:AbstractVector, <:AbstractMatrix}})
     map!(plot.attributes, [:times, :raster, :binwidth], [:xs, :ys, :Z]) do t, S, binwidth
         length(t) == size(S, 2) ||
