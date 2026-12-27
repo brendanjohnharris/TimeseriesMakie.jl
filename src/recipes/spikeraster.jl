@@ -7,8 +7,11 @@ the time and (integer) neuron index of the `k`-th spike.
 
 Alternative single-argument inputs are accepted via `convert_arguments`:
 
-- a vector of per-neuron spike-time vectors (`spikes[n]` = the spike times of neuron `n`);
+- a vector of per-neuron spike-time vectors (`spikes[n]` = the spike times of neuron `n`) or spike
+  trains;
 - a `Neuron × Time` boolean matrix (a spike mask; columns index time).
+
+Neurons are numbered from 1 on the y-axis, also if the input is a `ToolsArray` that labels them.
 
 ## Key attributes:
 
@@ -79,13 +82,9 @@ end
 
 # per-neuron spike-time vectors → flat (times, ids)
 function Makie.convert_arguments(::Type{<:SpikeRaster}, spikes::AbstractVector{<:AbstractVector{<:Real}})
-    times = Float64[]
-    ids = Int[]
-    for (i, s) in enumerate(spikes)
-        append!(times, s)
-        append!(ids, fill(i, length(s)))
-    end
-    return (times, ids)
+    trains = [trainspikes(s) for s in spikes]
+    ids = Int[i for (i, s) in enumerate(trains) for _ in s]
+    return (float.(collect(Iterators.flatten(trains))), ids)
 end
 
 # Neuron × Time boolean mask → flat (times, ids); the column index is the (unitless) time

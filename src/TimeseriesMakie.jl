@@ -50,6 +50,23 @@ end
 minmax(x::Number) = x
 
 """
+    zippoints(x, y, [z])
+
+A vector of points from the coordinates, without their units. Coordinates of the same dimension are
+converted to one unit first, so that distances are right.
+"""
+function zippoints(coords...)
+    if all(c -> eltype(c) <: Quantity, coords) && allequal(dimension.(eltype.(coords)))
+        u = unit(eltype(first(coords)))
+        coords = map(c -> uconvert.(u, c), coords)
+    end
+    return Point{length(coords)}.(zip(map(c -> ustrip.(c), coords)...))
+end
+
+"The times in one element of a vector of spike trains."
+trainspikes(x) = x
+
+"""
     pop_rasterize!(plot)
 
 Remove `rasterize` from a recipe's `plot.kw` and return it, for forwarding to the child plot.
@@ -85,16 +102,18 @@ Given two arguments, `f` holds the frequencies and `s` the spectral density.
 
 - `annotate` = `false`: label the marked peaks. `true` prints their frequencies, and a function
   formats them; a tuple of two functions prints and formats both coordinates. `textformat`
-  post-processes that tuple.
+  post-processes that tuple. `offset = (0, 6)` lifts the labels clear of the markers.
 
 - `nonnegative` = `true`: drop the points whose frequency or density (for a multivariate spectrum,
   the `average`) is not positive, since a log axis cannot show them.
 
 - `average` = `median` and `width` = `(q₀.₂₅, q₀.₇₅)`: how a multivariate spectrum is reduced
-  to a line and a band. `width` takes a positive number (the full width of the band), a tuple of
-  two numbers (the distances below and above the line), or a tuple of two functions of each
-  frequency's values (the lower and upper bounds). Give numbers without units. On a log axis, a
-  band that reaches below zero throws an error. `bandalpha` and `bandcolor` style the result.
+  to a line and a band. For the full width of the band, `width` takes a number, a vector with one
+  number per frequency, or a function of each frequency's values, such as `std`. For its two sides,
+  `width` takes a tuple or a pair of numbers (the distances below and above the line) or of
+  functions (the lower and upper bounds). Give numbers without units; `nothing` draws no band. On a
+  log axis, a band that reaches zero ends below the smallest value instead. `bandalpha` and
+  `bandcolor` style the result.
 
 _Other attributes are shared with `Makie.Lines`, `Makie.Scatter`, `Makie.Band` and
 `Makie.Text`._
@@ -108,7 +127,7 @@ function spectrumplot! end
     plotspectrum(x; axis = (), kwargs...)
 
 Plot a spectrum as [`spectrumplot`](@ref) does, into an axis that is additionally given log
-scales, limits covering the positive data, and axis labels carrying the units of `x`.
+scales, limits covering the positive data, and, where it has none, labels carrying the units of `x`.
 Requires the `TimeseriesTools` extension (`using TimeseriesTools`).
 """
 function plotspectrum end

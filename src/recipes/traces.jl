@@ -1,6 +1,6 @@
 """
     traces(x, y, Z; kwargs...)
-Plot the columns of `Z` over the domain `x`, colored by `y`.
+Plot the columns of `Z` over the domain `x`, colored by `y` (or by column, if `y` holds names).
 
 ## Key attributes:
 
@@ -9,8 +9,8 @@ Plot the columns of `Z` over the domain `x`, colored by `y`.
 - `spacing` = `0`: The spacing between traces. Can be a number in data space, or one of the
   following modes:
 
-    - `:even`: The same step between all traces, equal to the largest `minimum(next) - maximum(previous)`
-      of any two neighbors. A negative step, for traces that overlap, stacks them downwards.
+    - `:even`: The same step between all traces, large enough that no two neighbors overlap. The traces
+      are stacked downwards, or upwards if any of them already lies above the previous one.
     - `:close`: With `offset = 1`, each trace is placed just above the previous one, so that the two touch.
 
 - `offset` = `1`: The offset factor (offset * spacing)
@@ -36,6 +36,7 @@ function Makie.plot!(
     map!(plot.attributes, [:linecolor, :x, :y, :Z], [:final_color]) do color, x, y, Z
         if color === automatic
             n = min(length(x), size(Z, 1)) # `final_x` zips x with each column, so it truncates too
+            y = all(v -> v isa Number, y) ? y : eachindex(y) # names are not colors
             cs = repeat(y', n)
             cs = vcat(cs, fill(NaN, 1, size(cs, 2)))
             return (Iterators.flatten(cs) |> collect,)
@@ -50,13 +51,12 @@ function Makie.plot!(
             spacing in (:even, :close) ||
                 throw(ArgumentError("`spacing` must be a number, `:even` or `:close`; got `:$spacing`"))
             if spacing === :even && size(Z, 2) > 1
-                # * Space is the difference between the minimum of 2 and the maximum of 1
-                space = maximum(
-                    [
-                        minimum(Z[:, i]) - maximum(Z[:, i - 1])
-                            for i in axes(Z, 2)[2:end]
-                    ]
-                )
+                lo, hi = minimum.(eachcol(Z)), maximum.(eachcol(Z))
+                space = maximum(lo[2:end] .- hi[1:(end - 1)])
+                below, above = lo[1:(end - 1)] .- hi[2:end], hi[1:(end - 1)] .- lo[2:end] # steps that place a trace clear of the previous one
+                if any(below .< space .< above)
+                    space = space < zero(space) ? minimum(below) : maximum(above)
+                end
             end
             for i in axes(Z, 2)[2:end]
                 if spacing === :close

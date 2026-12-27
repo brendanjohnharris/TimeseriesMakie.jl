@@ -3,6 +3,7 @@
     psth(times; kwargs...)
 
 Peri-stimulus time histogram: bin spike `times` into a histogram of population activity over time.
+`times` may also be a spike train, or a `ToolsArray` of the spikes of several neurons over time.
 
 ## Key attributes:
 
@@ -47,7 +48,7 @@ function _psth_bins(times, binwidth, normalization, nneurons)
     times = filter(isfinite, times) # a NaN time would poison `extrema` and the bin count
     isempty(times) && return (Float64[], Float64[], 1.0)
     lo, hi = extrema(times)
-    w = binwidth === automatic ? (hi - lo) / 50 : float(binwidth)
+    w = binwidth === automatic ? (hi - lo) / 50 : float(uconvert(unit(lo), binwidth))
     w > zero(w) || (w = oneunit(w)) # `zero`/`oneunit`, not `0`/`one`: times may carry units
     nb = max(1, ceil(Int, (hi - lo) / w))
     counts = zeros(Int, nb)

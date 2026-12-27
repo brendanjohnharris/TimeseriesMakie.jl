@@ -1,7 +1,8 @@
 """
     trail(x, y; kwargs...)
 
-Plot a fading trace of points in 2D or 3D space.
+Plot a fading trace of points in 2D or 3D space. In 2D, the axes show the units of `x` and `y`; in
+3D, units are dropped.
 
 ## Key attributes:
 `n_points` = `automatic`: Fixes the length of the trail.
@@ -32,6 +33,9 @@ value of `color`.
 - A collection of numbers representing alpha values for each point in the trail.
 
 To sidestep alpha normalization, explicitly pass a vector of alpha values.
+
+If the theme sets a `:round` or `:square` `linecap`, the ends of the segments overlap and show as
+dots along a thick, transparent trail; `linecap = :butt` avoids them.
 
 _Other attributes are shared with `Makie.Lines`._
 """
@@ -151,5 +155,8 @@ function Makie.plot!(plot::Trail{<:Tuple{<:AbstractVector{<:Point}}})
         colormap = :viridis, alpha = 1.0, rasterize
     )
 end
-Makie.convert_arguments(::Type{<:Trail}, x, y) = (Point2.(zip(x, y)),)
-Makie.convert_arguments(::Type{<:Trail}, x, y, z) = (Point3.(zip(x, y, z)),)
+function Makie.convert_arguments(::Type{<:Trail}, x, y)
+    any(c -> eltype(c) <: Quantity, (x, y)) && return (x, y) # Makie converts the units, then calls this again
+    return (zippoints(x, y),)
+end
+Makie.convert_arguments(::Type{<:Trail}, x, y, z) = (zippoints(x, y, z),)

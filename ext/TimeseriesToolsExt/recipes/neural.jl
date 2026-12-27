@@ -3,6 +3,8 @@
 # trains: a binary `Neuron × Time` (or `Time × Neuron`) `ToolsArray`, from which the real time axis is
 # read via the `𝑡` lookup. The recipes themselves live in TimeseriesMakie; here we only convert inputs.
 
+TimeseriesMakie.trainspikes(x::UnivariateSpikeTrain) = spiketimes(x)
+
 # binary spike train → flat (times, ids), using the real time lookup
 function Makie.convert_arguments(::Type{<:TimeseriesMakie.SpikeRaster}, S::AbstractToolsMatrix)
     td = DimensionalData.dimnum(S, 𝑡)
@@ -20,6 +22,7 @@ function Makie.convert_arguments(::Type{<:TimeseriesMakie.PSTH}, S::AbstractTool
     times, _ = Makie.convert_arguments(TimeseriesMakie.SpikeRaster, S)
     return (times,)
 end
+Makie.convert_arguments(::Type{<:TimeseriesMakie.PSTH}, x::UnivariateSpikeTrain) = (spiketimes(x),)
 
 # spike train → (times, Neuron × Time matrix) for a rate map
 function Makie.convert_arguments(::Type{<:TimeseriesMakie.RateMap}, S::AbstractToolsMatrix)

@@ -17,9 +17,9 @@ Can be:
 
 - `automatic`: Defaults to `(true, true, false)`
 
-`limits` = `automatic`: The targeted axis limits. To ensure the shadows align with the axes,
-it is best to provide the `Axis` limits here. If `automatic`, the limits are inferred
-from the data.
+`limits` = `automatic`: The targeted axis limits, as three pairs or six numbers. To ensure the
+shadows align with the axes, it is best to provide the `Axis` limits here. If `automatic`, the
+limits are inferred from the data.
 
 _Other attributes are shared with `Makie.Lines`._
 """
@@ -49,6 +49,7 @@ function Makie.plot!(plot::Shadows{<:Tuple{<:AbstractVector{<:Point3}}})
         if limits === automatic
             limits = (extrema(_x), extrema(_y), extrema(_z))
         else
+            length(limits) == 6 && (limits = (limits[1:2], limits[3:4], limits[5:6])) # as for `Axis3`
             limits = map(l -> ustrip.(l), limits) # the points are unitless by conversion
         end
 
