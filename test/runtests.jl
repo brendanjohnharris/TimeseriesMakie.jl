@@ -463,6 +463,8 @@ end
         @test isequal(stacked(G), stacked(Z) .+ 0 .* G)
         @test all(isfinite, stacked([[1.0, 2, 3] fill(NaN, 3) [1.0, 2, 3]])[:, [1, 3]])
     end
+    closed(Z) = traces(1:3, axes(Z, 2), Z; spacing = :close).plot.stacked_Z[]
+    @test closed([[1.0, 2, 3] fill(NaN, 3) [0.0, 0, 0]])[:, [1, 3]] == closed([[1.0, 2, 3] [0.0, 0, 0]]) == [1 3; 2 3; 3 3]
     @test offsets((0, 5), (0, 1), (0, 1)) == [0, -1, -2]
     @test offsets((0, 1), (2, 3), (5, 6)) == [0, 2, 4]
     @test offsets((5, 6), (2, 3), (0, 1)) == [0, -3, -6]

@@ -72,12 +72,14 @@ function Makie.plot!(
                     space = space < zero(space) ? minimum(below) : maximum(above)
                 end
             end
+            visible = 1 # the last trace that isn't all `NaN`
             for i in axes(Z, 2)[2:end]
                 if spacing === :close
-                    gaps = filter(!isnan, Z[:, i - 1] .- Z[:, i])
+                    gaps = filter(!isnan, Z[:, visible] .- Z[:, i])
                     space = isempty(gaps) ? zero(eltype(Z)) : maximum(gaps)
                 end
                 c[i] = c[i - 1] + space * offset
+                all(isnan, Z[:, i]) || (visible = i)
             end
         else
             if unit(spacing) === NoUnits
