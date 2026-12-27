@@ -104,9 +104,9 @@ end
     # labeled widths, as `map` returns for a spectrum, also with units
     for u in (1, u"s")
         S = ToolsArray(s .* u, (𝑓(f), Var(1:3)))
-        w = map(std, eachrow(S))
+        w = map(maximum, eachrow(S)) # not the default band
         @test w isa ToolsArray
-        for (width, plain) in ((w, std), ((map(minimum, eachrow(S)), map(maximum, eachrow(S))), (minimum, maximum))), plotfunc in (plotspectrum, spectrumplot)
+        for (width, plain) in ((w, maximum), (Any[w...], maximum), ((map(minimum, eachrow(S)), map(maximum, eachrow(S))), (minimum, maximum))), plotfunc in (plotspectrum, spectrumplot)
             p = plotfunc(S; width)
             @test Makie.colorbuffer(p) isa AbstractMatrix
             @test (p.plot.yl[], p.plot.yu[]) == band(plain)

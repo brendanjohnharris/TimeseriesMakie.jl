@@ -52,11 +52,10 @@ The method behind [`TimeseriesMakie.spectrumplot`](@ref), for the frequencies `f
 end
 
 "A `width` as plain numbers in the unit `u`, since `band!` supports neither units nor a `ToolsArray`."
+plainwidth(width, u) = width
+plainwidth(width::Quantity, u) = ustrip(u, width)
+plainwidth(width::AbstractVector, u) = map(w -> plainwidth(w, u), collect(width))
 plainwidth(width::Union{Pair, Tuple}, u) = map(w -> plainwidth(w, u), Tuple(width))
-function plainwidth(width, u)
-    eltype(width) <: Quantity && (width = ustrip.(u, width))
-    return width isa AbstractVector ? collect(width) : width
-end
 
 function Makie.plot!(
         plot::SpectrumPlot{
