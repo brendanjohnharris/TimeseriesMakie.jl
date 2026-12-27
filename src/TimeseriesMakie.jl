@@ -111,7 +111,7 @@ Given two arguments, `f` holds the frequencies and `s` the spectral density.
   to a line and a band. For the full width of the band, `width` takes a number, a vector with one
   number per frequency, or a function of each frequency's values, such as `std`. For its two sides,
   `width` takes a tuple or a pair of numbers (the distances below and above the line) or of
-  functions (the lower and upper bounds). Give numbers without units; `nothing` draws no band. On a
+  functions (the lower and upper bounds). Numbers without units count in the unit of the spectrum; `nothing` draws no band. On a
   log axis, a band that reaches zero ends below the smallest value instead. `bandalpha` and
   `bandcolor` style the result.
 
