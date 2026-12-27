@@ -48,11 +48,11 @@ end
 function Makie.convert_arguments(::Type{<:AbstractPlot}, x::AbstractToolsVector{<:Point})
     return parent(x) |> tuple
 end
-function Makie.convert_arguments(
-        P::Type{TimeseriesMakie.Traces},
+function Makie.expand_dimensions(
+        T::TimeseriesMakie.TraceColumns,
         A::DimensionalData.AbstractDimMatrix
     )
-    return decompose(A)
+    return Makie.expand_dimensions(T, decompose(A)...)
 end
 function Makie.convert_arguments(P::Type{TimeseriesMakie.Shadows}, A::AbstractMatrix)
     if size(A, 2) != 3

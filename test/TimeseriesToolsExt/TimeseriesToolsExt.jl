@@ -86,3 +86,42 @@ end
     @test p.plot isa Trajectory
     @test length(p.plot.parsed_color[]) == length(x)
 end
+
+@testitem "Traces with units" setup = [ToolsSetup] begin
+    using Unitful
+    Z = [1000.0 1500; 2000 2500; 3000 3500]
+    points(p) = reshape(p.final_x[], 4, 2)[1:3, :] # without the `NaN` between the traces
+    series(; t = 1, z = 1, v = 1) = ToolsArray(Z .* z, (𝑡((1:3) .* t), Var([10, 20] .* v)))
+
+    # the units of the times and the values reach their axes; those of the labels do not
+    for v in (1, u"m")
+        fap = traces(series(; t = u"s", z = u"V", v))
+        Makie.colorbuffer(fap)
+        @test points(fap.plot) == Point2.(1:3, Z)
+        @test string(fap.axis.dim1_conversion[].unit[]) == "s"
+        @test string(fap.axis.dim2_conversion[].unit[]) == "V"
+        @test filter(!isnan, fap.plot.final_color[]) == [10, 10, 10, 20, 20, 20]
+    end
+    fap = traces(series(; t = u"s"))
+    Makie.colorbuffer(fap)
+    @test points(fap.plot) == Point2.(1:3, Z)
+    fap = traces(series(; z = u"V"))
+    Makie.colorbuffer(fap)
+    @test points(fap.plot) == Point2.(1:3, Z)
+
+    # Makie may show another unit (km here); a `spacing` still counts in the unit of the values
+    for spacing in (5000, 5000u"m", 5u"km")
+        fap = traces(series(; z = u"m"); spacing)
+        Makie.colorbuffer(fap)
+        @test string(fap.axis.dim2_conversion[].unit[]) == "km"
+        @test points(fap.plot) ≈ Point2.(1:3, (Z .+ [0 5000]) ./ 1000)
+    end
+    p = traces(series(; z = u"m"); spacing = :even).plot
+    @test p.stacked_Z[] ≈ (Z .+ [0 -2500]) ./ 1000
+
+    # the arguments also work one by one, and when they are updated
+    S = Observable(Z .* u"V")
+    p = traces((1:3)u"s", [:a, :b], S).plot
+    S[] = 2Z .* u"V"
+    @test points(p) == Point2.(1:3, 2Z)
+end

@@ -454,6 +454,15 @@ end
     # traces that already fitted keep their step
     @test offsets((0, 1), (0, 1), (0, 1)) == [0, -1, -2]
     @test offsets((0, 1), (5, 6), (-10, -9)) == [0, 4, 8]
+
+    # a `NaN` leaves a gap in its own trace, and does not move or hide the others
+    Z = [0.0 0 0; 1 2 3; 0 0 0]
+    G = [0.0 NaN 0; 1 2 3; 0 0 0]
+    for spacing in (:even, :close)
+        stacked(Z) = traces(1:3, 1:3, Z; spacing).plot.stacked_Z[]
+        @test isequal(stacked(G), stacked(Z) .+ 0 .* G)
+        @test all(isfinite, stacked([[1.0, 2, 3] fill(NaN, 3) [1.0, 2, 3]])[:, [1, 3]])
+    end
     @test offsets((0, 5), (0, 1), (0, 1)) == [0, -1, -2]
     @test offsets((0, 1), (2, 3), (5, 6)) == [0, 2, 4]
     @test offsets((5, 6), (2, 3), (0, 1)) == [0, -3, -6]
