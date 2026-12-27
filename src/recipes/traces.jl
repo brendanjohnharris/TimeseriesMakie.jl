@@ -1,13 +1,14 @@
 """
     traces(x, y, Z; kwargs...)
 Plot the columns of `Z` over the domain `x`, colored by `y` (or by column, if `y` holds names).
+The axes show the units of `x` and `Z`.
 
 ## Key attributes:
 
 - `linecolor` = `automatic`: Sets the color of the traces.
 
-- `spacing` = `0`: The spacing between traces. Can be a number in data space, or one of the
-  following modes:
+- `spacing` = `0`: The spacing between traces. Can be a number in data space (in the unit of `Z`,
+  unless it has its own), or one of the following modes:
 
     - `:even`: The same step between all traces, large enough that no two neighbors overlap. The traces
       are stacked downwards, or upwards if any of them already lies above the previous one.
@@ -23,6 +24,16 @@ _Other attributes are shared with `Makie.Lines`._
     linecolor = automatic
 
     get_drop_attrs(Lines, [:color])...
+end
+
+# Makie shows the units of the 1st and 2nd arguments on the x and y axes, so `Z` is 2nd until they are converted
+struct TraceColumns <: Makie.ConversionTrait end
+Makie.conversion_trait(::Type{<:Traces}) = TraceColumns()
+function Makie.expand_dimensions(::TraceColumns, x, y, Z::AbstractMatrix)
+    return (x, Z, eltype(y) <: Quantity ? ustrip.(y) : y)
+end
+function Makie.convert_arguments(::Type{<:Traces}, x, Z::AbstractMatrix, y)
+    return map(Makie.convert_single_argument, (x, y, Z))
 end
 
 function Makie.plot!(
@@ -45,29 +56,36 @@ function Makie.plot!(
         end
     end
 
-    map!(plot.attributes, [:Z, :spacing, :offset], [:stacked_Z]) do Z, spacing, offset
+    conversions = Makie.get_conversions(plot)
+    map!(plot.attributes, [:args, :Z, :spacing, :offset], [:stacked_Z]) do args, Z, spacing, offset
         c = zeros(size(Z, 2)) .* unit(eltype(Z))
         if spacing isa Symbol
             spacing in (:even, :close) ||
                 throw(ArgumentError("`spacing` must be a number, `:even` or `:close`; got `:$spacing`"))
-            if spacing === :even && size(Z, 2) > 1
-                lo, hi = minimum.(eachcol(Z)), maximum.(eachcol(Z))
+            space = zero(eltype(Z))
+            columns = filter(!isempty, map(z -> filter(!isnan, z), eachcol(Z))) # a gap must not hide the later traces
+            if spacing === :even && length(columns) > 1
+                lo, hi = minimum.(columns), maximum.(columns)
                 space = maximum(lo[2:end] .- hi[1:(end - 1)])
                 below, above = lo[1:(end - 1)] .- hi[2:end], hi[1:(end - 1)] .- lo[2:end] # steps that place a trace clear of the previous one
                 if any(below .< space .< above)
                     space = space < zero(space) ? minimum(below) : maximum(above)
                 end
             end
+            visible = 1 # the last trace that isn't all `NaN`
             for i in axes(Z, 2)[2:end]
                 if spacing === :close
-                    space = maximum(Z[:, i - 1] .- Z[:, i])
+                    gaps = filter(!isnan, Z[:, visible] .- Z[:, i])
+                    space = isempty(gaps) ? zero(eltype(Z)) : maximum(gaps)
                 end
                 c[i] = c[i - 1] + space * offset
+                all(isnan, Z[:, i]) || (visible = i)
             end
         else
             if unit(spacing) === NoUnits
-                spacing = spacing * unit(eltype(Z))
+                spacing = spacing * unit(eltype(args[2])) # the unit of the values before their conversion
             end
+            spacing = Makie.convert_dim_value(conversions, 2, spacing)
             c .= (0:(length(c) - 1)) .* (spacing * offset) # cumulative, as for the symbolic modes
         end
         stacked_Z = Z .+ c'
