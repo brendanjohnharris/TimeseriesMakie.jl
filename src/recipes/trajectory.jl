@@ -2,7 +2,7 @@ using LinearAlgebra
 
 """
     trajectory(x, y, [z]; kwargs...)
-Plots a colored trajectory in 2D or 3D space.
+Plots a colored trajectory in 2D or 3D space. Units are dropped.
 
 ## Key attributes:
 
@@ -20,7 +20,7 @@ _Other attributes are shared with `Makie.Lines`._
     """The coloring method for the trajectory"""
     color = :speed
 
-    get_drop_attrs(Lines, [:color])...
+    get_drop_attrs(Lines, [:color, :cycle])... # a color cycle would replace the default `color`
 end
 Makie.conversion_trait(::Type{<:Trajectory}) = Makie.PointBased()
 
@@ -41,7 +41,7 @@ function Makie.plot!(plot::Trajectory{<:Tuple{<:AbstractVector{<:Point}}})
         return (parsed_color,)
     end
     rasterize = pop_rasterize!(plot)
-    return lines!(plot, plot.attributes, plot.x; color = plot.parsed_color, rasterize)
+    return lines!(plot, plot.attributes, plot.x; color = plot.parsed_color, cycle = [:color], rasterize) # `cycle` resolves a `Cycled` color
 end
-Makie.convert_arguments(::Type{<:Trajectory}, x, y) = (Point2.(zip(x, y)),)
-Makie.convert_arguments(::Type{<:Trajectory}, x, y, z) = (Point3.(zip(x, y, z)),)
+Makie.convert_arguments(::Type{<:Trajectory}, x, y) = (zippoints(x, y),)
+Makie.convert_arguments(::Type{<:Trajectory}, x, y, z) = (zippoints(x, y, z),)

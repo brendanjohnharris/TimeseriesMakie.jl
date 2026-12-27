@@ -71,6 +71,7 @@ function Makie.plot!(
             s = ustripall(s) # ! We can remove this once band! supports units
         end
         if size(s, 2) > 1
+            width isa Pair && (width = Tuple(width))
             if width isa Function
                 width = map(width, eachrow(s))
             elseif width isa Tuple{Function, Function}
@@ -86,14 +87,16 @@ function Makie.plot!(
         x = f
 
         yl = yu = y .* NaN
-        if width isa Number && width > 0
-            yl = y .- width / 2
-            yu = y .+ width / 2
+        if (width isa Number && width > 0) || (doband && width isa AbstractVector)
+            yl = y .- width ./ 2
+            yu = y .+ width ./ 2
         elseif width isa Tuple{<:Number, <:Number}
             yl = y .- first(width)
             yu = y .+ last(width)
         elseif width isa Tuple{<:AbstractVector, <:AbstractVector}
             yl, yu = width
+        elseif doband && !(width isa Union{Number, Nothing})
+            throw(ArgumentError("`width` must be a number, a vector, a function, or a pair of numbers or functions; got $width"))
         end
 
         if nn
@@ -106,6 +109,13 @@ function Makie.plot!(
         yl = yl[idxs]
         yu = yu[idxs]
         return (x, y, yl, yu, doband)
+    end
+
+    # a log axis cannot show a lower bound at or below zero, so end the band under the data instead
+    map!(plot.attributes, [:yl, :y, :s, :transform_func], [:bandlower]) do yl, y, s, tf
+        tf isa Tuple && tf[2] in (log, log2, log10) || return (yl,)
+        bandfloor = minimum(v -> v > 0 ? v : Inf, [y; vec(ustripall(s))]; init = Inf) / 2 # as `barplot` does
+        return (map(l -> l <= 0 ? bandfloor : l, yl),)
     end
 
     map!(plot.attributes, [:x, :y, :peaks, :pwindow], [:p]) do x, y, peaks, pwindow
@@ -175,7 +185,7 @@ function Makie.plot!(
     end
     if plot.doband[]
         band!(
-            plot, plot.attributes, plot[:x], plot[:yl], plot[:yu];
+            plot, plot.attributes, plot[:x], plot[:bandlower], plot[:yu];
             color = plot[:parsed_bandcolor],
             alpha = plot[:bandalpha]
         )
@@ -236,9 +246,12 @@ function label_spectrum!(ax, f, s)
 
     ax.xscale = log10
     ax.yscale = log10
-    uf == NoUnits ? (ax.xlabel = "Frequency") : (ax.xlabel = "Frequency ($uf)")
-    ux == NoUnits ? (ax.ylabel = "Spectral density") :
-        (ax.ylabel = "Spectral density ($ux)")
+    if ax.xlabel[] == ""
+        ax.xlabel = uf == NoUnits ? "Frequency" : "Frequency ($uf)"
+    end
+    if ax.ylabel[] == ""
+        ax.ylabel = ux == NoUnits ? "Spectral density" : "Spectral density ($ux)"
+    end
     return f, s
 end
 """

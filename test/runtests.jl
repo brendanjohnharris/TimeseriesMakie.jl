@@ -296,6 +296,11 @@ end
     @test throws_with(() -> trail(1:10, 1:10; color = :red).plot.final_color[], "must be a number")
 end
 
+    # units reach the axis, as for `lines`
+    p = trail((1:10)u"s", (2:11)u"V"; alpha = 1)
+    @test p.plot.final_x[] == Point2.(1:10, 2:11)
+    @test p.axis.dim1_conversion[] isa Makie.UnitfulConversion
+
 @testitem "Trajectory" setup = [Setup] begin
     f = Figure(size = (400, 400))
 
@@ -336,6 +341,21 @@ end
         xyz[] = push!(xyz[], _xyz)
     end
 end
+
+    # the default color is the speed, not a color of the palette
+    @test trajectory([0, 1, 3], [0, 0, 0]).plot.parsed_color[] == [1, 1, 2]
+    @test trajectory([0, 1, 3], [0, 0, 0]; cycle = nothing).plot.parsed_color[] == [1, 1, 2]
+
+    # a color can still be picked from the palette
+    p = trajectory([0, 1, 3], [0, 0, 0]; color = Cycled(2)).plot
+    @test p.plots[1].color[] == Makie.wong_colors()[2]
+
+    # units are dropped, but lengths are brought to one unit, or the speed would be wrong
+    @test trajectory([0, 1, 3]u"s", [0, 0, 0]u"m").plot.x[] == Point2.([0, 1, 3], 0)
+    p = trajectory([0, 2, 2]u"m", [0, 0, 2]u"km").plot
+    @test p.x[] == [Point2(0, 0), Point2(2, 0), Point2(2, 2000)]
+    @test p.parsed_color[] == [2, 2, 2000]
+    @test trajectory([0, 1]u"km", [0, 5]u"m", 1:2).plot.x[] == Point3.([0, 1], [0, 5], 1:2)
 
 @testitem "Shadows" setup = [Setup] begin
     f = Figure(size = (400, 400))
@@ -379,6 +399,11 @@ end
     @test length(shadows(1:5, 1:5, 1:5; limits = lims).plot.xs[]) == 5
 end
 
+    # `Axis3` takes limits as three pairs or as six numbers
+    planes(limits) = (p = shadows(1:2, 3:4, 5:6; limits).plot; (p.xs[][1][1], p.ys[][1][2], p.zs[][1][3]))
+    @test all(planes((0, 3, 2, 5, 4, 7)) .≈ (3, 5, 4))
+    @test planes((0, 3, 2, 5, 4, 7)) == planes(((0, 3), (2, 5), (4, 7)))
+
 @testitem "Traces" setup = [Setup] begin
     f = Figure(size = (800, 200))
 
@@ -418,6 +443,28 @@ end
     @test length(p.plot.final_x[]) == length(p.plot.final_color[])
 end
 
+    # `:even` takes one step for all traces, large enough for the widest neighbors
+    function offsets(ranges...)
+        Z = stack(collect(r) for r in ranges)
+        return traces(1:2, axes(Z, 2), Z; spacing = :even).plot.stacked_Z[][1, :] .- Z[1, :]
+    end
+    @test offsets((0, 1), (0, 1), (0, 5), (0, 5)) == [0, -5, -10, -15]
+    @test offsets((0, 1), (0, 1), (0, 1), (0, 5)) == [0, -5, -10, -15]
+    @test offsets((0, 1), (2, 3), (0, 5)) == [0, 3, 6]
+    # traces that already fitted keep their step
+    @test offsets((0, 1), (0, 1), (0, 1)) == [0, -1, -2]
+    @test offsets((0, 1), (5, 6), (-10, -9)) == [0, 4, 8]
+    @test offsets((0, 5), (0, 1), (0, 1)) == [0, -1, -2]
+    @test offsets((0, 1), (2, 3), (5, 6)) == [0, 2, 4]
+    @test offsets((5, 6), (2, 3), (0, 1)) == [0, -3, -6]
+
+    # labels that are not numbers are not colors either: color by column
+    for y in ([:a, :b], ["a", "b"])
+        p = traces(1:2, y, zeros(2, 2))
+        @test isequal(p.plot.final_color[], [1, 1, NaN, 2, 2, NaN])
+        @test Makie.colorbuffer(p.figure) isa AbstractMatrix
+    end
+
 @testitem "SpikeRaster" setup = [Setup] begin
     times = [1.0, 2.0, 2.5, 5.0, 6.0, 6.5, 7.0]
     ids = [1, 2, 1, 3, 2, 3, 1]
@@ -435,6 +482,7 @@ end
     @test throws_with(() -> spikeraster([1.0], [0]).plot.ys[], "≥ 1")
     @test throws_with(() -> spikeraster(times, ids; sortby = [1.0]).plot.ys[], "neurons")
 
+    @test isempty(spikeraster([Float64[], Float64[]]).plot.ys[]) # no spikes at all
     # a `sortby` function is only handed the neurons that actually spiked
     @test length(TimeseriesMakie._raster_rows([10, 10, 3], [1.0, 2.0, 0.5], first, false)) == 10
 end
@@ -452,6 +500,8 @@ end
     @test length(psth(fill(2.0u"s", 5)).plot.xs[]) > 0        # a single distinct time
     @test length(psth([1.0, NaN, 2.0, 3.0]).plot.xs[]) > 0    # a non-finite time is dropped
 end
+    p = psth([0.0, 1.0]u"s"; binwidth = 250u"ms").plot        # centers and widths share one unit
+    @test (p.xs[], p.barwidth[], p.ys[]) == ([0.125, 0.375, 0.625, 0.875], 0.25, [4, 0, 0, 4])
 
 @testitem "RateMap" setup = [Setup] begin
     S = [rand() < 0.15 for _ in 1:20, _ in 1:200]

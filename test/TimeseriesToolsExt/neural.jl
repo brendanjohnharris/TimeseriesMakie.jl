@@ -21,3 +21,30 @@
         @test size(p.Z[]) == (nT ÷ 5, nN)
     end
 end
+
+@testitem "Tools spike trains" setup = [ToolsSetup] begin
+    import TimeseriesMakie: spikeraster, psth, ratemap
+
+    # a spike train holds `true` at its spike times; the times are drawn, not the values
+    for u in (1, u"s")
+        a, b = spiketrain([1.5, 2.5, 7.0] .* u), spiketrain([3.0, 4.0] .* u)
+        p = spikeraster([a, b]).plot
+        @test ustrip.(p.xs[]) == [1.5, 2.5, 7.0, 3.0, 4.0]
+        @test p.ys[] == [1, 1, 1, 2, 2]
+        p = psth(a; binwidth = 1.0 * u, normalization = :count).plot
+        @test extrema(p.xs[]) == (2.0, 7.0)
+        @test sum(p.ys[]) == 3
+    end
+    binned = ToolsArray([true, false, true], 𝑡(0.1:0.1:0.3))
+    @test spikeraster([binned]).plot.xs[] ≈ [0.1, 0.3]
+    @test sum(psth(binned; normalization = :count).plot.ys[]) == 2
+
+    # neurons are numbered from 1, whatever their labels
+    A = Bool[0 1 0; 1 0 0; 0 0 1] # Neuron × Time
+    for l in ([10, 40, 20], [:a, :b, :c])
+        S = ToolsArray(A, (Var(l), 𝑡(1:3)))
+        @test spikeraster(S).plot.ys[] == [2, 1, 3]
+        @test ratemap(S).plot.ys[] == 1:3
+        @test spikeraster(ToolsArray([[2.0], [1.0], [3.0]], Var(l))).plot.ys[] == 1:3
+    end
+end

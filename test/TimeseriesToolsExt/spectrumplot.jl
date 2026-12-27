@@ -71,3 +71,47 @@ end
     @test ax isa Axis
     @test ax.finallimits.val.widths[1] ≈ 100 atol = 1.0e-2
 end
+
+@testitem "SpectrumPlot band" setup = [ToolsSetup] begin
+    using Statistics
+    f = 1.0:3.0
+    s = [i * j for i in 1.0:3, j in 2:4] # medians 3, 6, 9
+    band(width; kwargs...) = (p = spectrumplot(f, s; width, kwargs...).plot; (p.yl[], p.yu[]))
+
+    # below and above the line
+    @test band((1, 3)) == band(1 => 3) == ([2, 5, 8], [6, 9, 12])
+    @test band((minimum, maximum)) == band(minimum => maximum) == ([2, 4, 6], [4, 8, 12])
+    # the full width, for all frequencies or for each
+    @test band(2) == band([2, 2, 2]) == ([2, 5, 8], [4, 7, 10])
+    @test band(std) == ([2.5, 5, 7.5], [3.5, 7, 10.5])
+    @test band(Any[2, 2, 2]) == band(2)
+    @test all(all(isnan, b) for b in band(nothing))
+    @test_throws "width" band((1, maximum))
+    @test_throws "width" band(:wide)
+
+    # on a log axis, a band that reaches zero or below ends under the smallest value
+    S = ToolsArray(s, (𝑓(f), Var(1:3)))
+    for width in (6, 20)
+        g = plotspectrum(S; width)
+        @test Makie.colorbuffer(g.figure) isa AbstractMatrix
+        lower = minimum(last, g.plot.plots[1].converted[][1])
+        @test 0 < lower < g.axis.finallimits[].origin[2]
+    end
+    p = spectrumplot(1:2, [0.0 0 9; 0 0 9]; average = mean, width = 6, axis = (; yscale = log10)).plot
+    @test all(0 .< p.bandlower[] .< p.y[]) # below the line, too
+    @test isempty(spectrumplot(Float64[], zeros(0, 2)).plot.y[])
+    @test minimum(band(20)[1]) == -7 # a linear axis shows the whole band
+    @test minimum(last, spectrumplot(f, s; width = 20).plot.plots[1].converted[][1]) == -7
+end
+
+@testitem "plotspectrum labels" setup = [ToolsSetup] begin
+    # `plotspectrum` keeps the labels that the axis has
+    S = ToolsArray([1, 1, 5, 1, 1.0], 𝑓(1.0:5))
+    ax = plotspectrum(S).axis
+    @test (ax.xlabel[], ax.ylabel[]) == ("Frequency", "Spectral density")
+    ax = plotspectrum(S; axis = (; xlabel = "Mine")).axis
+    @test (ax.xlabel[], ax.ylabel[]) == ("Mine", "Spectral density")
+    ax = Axis(Figure()[1, 1]; ylabel = rich("Power"))
+    plotspectrum!(ax, S)
+    @test (ax.xlabel[], ax.ylabel[]) == ("Frequency", rich("Power"))
+end

@@ -6,7 +6,8 @@
 Per-neuron time-resolved firing rate as a `Neuron × Time` heatmap. `raster` is a `Neuron × Time`
 matrix: a boolean spike mask or an already-computed rate field. `times` (optional) supplies the time
 axis; without it the columns are indexed `1:ntime`. Time is coarse-grained into bins of `binwidth`
-columns, each cell the mean over its bin.
+columns, each cell the mean over its bin. Neurons are numbered from 1 on the y-axis, also if `raster`
+is a `ToolsArray` that labels them.
 
 ## Key attributes:
 
