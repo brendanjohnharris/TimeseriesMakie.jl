@@ -100,6 +100,21 @@ end
     p = spectrumplot(1:2, [0.0 0 9; 0 0 9]; average = mean, width = 6, axis = (; yscale = log10)).plot
     @test all(0 .< p.bandlower[] .< p.y[]) # below the line, too
     @test isempty(spectrumplot(Float64[], zeros(0, 2)).plot.y[])
+
+    # labeled widths, as `map` returns for a spectrum, also with units
+    for u in (1, u"s")
+        S = ToolsArray(s .* u, (𝑓(f), Var(1:3)))
+        w = map(std, eachrow(S))
+        @test w isa ToolsArray
+        for (width, plain) in ((w, std), ((map(minimum, eachrow(S)), map(maximum, eachrow(S))), (minimum, maximum))), plotfunc in (plotspectrum, spectrumplot)
+            p = plotfunc(S; width)
+            @test Makie.colorbuffer(p) isa AbstractMatrix
+            @test (p.plot.yl[], p.plot.yu[]) == band(plain)
+        end
+    end
+    S = ToolsArray(s .* u"s", (𝑓(f), Var(1:3)))
+    p = plotspectrum(S; width = 2000u"ms").plot
+    @test (p.yl[], p.yu[]) == band(2)
     @test minimum(band(20)[1]) == -7 # a linear axis shows the whole band
     @test minimum(last, spectrumplot(f, s; width = 20).plot.plots[1].converted[][1]) == -7
 end

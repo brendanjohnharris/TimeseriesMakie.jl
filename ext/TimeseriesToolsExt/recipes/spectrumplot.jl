@@ -51,6 +51,13 @@ The method behind [`TimeseriesMakie.spectrumplot`](@ref), for the frequencies `f
     )...
 end
 
+"A `width` as plain numbers in the unit `u`, since `band!` supports neither units nor a `ToolsArray`."
+plainwidth(width::Union{Pair, Tuple}, u) = map(w -> plainwidth(w, u), Tuple(width))
+function plainwidth(width, u)
+    eltype(width) <: Quantity && (width = ustrip.(u, width))
+    return width isa AbstractVector ? collect(width) : width
+end
+
 function Makie.plot!(
         plot::SpectrumPlot{
             <:Tuple{
@@ -67,11 +74,11 @@ function Makie.plot!(
             doband = false
         else
             doband = true
+            width = plainwidth(width, unit(eltype(s)))
             f = ustripall(f)
             s = ustripall(s) # ! We can remove this once band! supports units
         end
         if size(s, 2) > 1
-            width isa Pair && (width = Tuple(width))
             if width isa Function
                 width = map(width, eachrow(s))
             elseif width isa Tuple{Function, Function}
@@ -279,6 +286,9 @@ Plot the given spectrum, labelling the axes, adding units if appropriate, and ad
 """
 function TimeseriesMakie.plotspectrum!(ax::Makie.Axis, s::MultivariateSpectrum; kwargs...)
     f, v, s = decompose(s)
+    if haskey(kwargs, :width) # `label_spectrum!` drops the unit
+        kwargs = (; kwargs..., width = plainwidth(kwargs[:width], unit(eltype(s))))
+    end
     f, s = label_spectrum!(ax, f, s)
     return spectrumplot!(ax, f, s; nonnegative = true, kwargs...)
 end
