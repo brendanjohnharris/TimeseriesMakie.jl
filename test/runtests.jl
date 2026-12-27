@@ -40,7 +40,8 @@ end
 
     # one width per point feeds every geometry
     @test kinetic(1:10, 1:10; linewidth = 3).plot.pointwidths[] == fill(3.0, 10)
-    @test kinetic(1:3, [0.0, 1.0, 0.0]; linewidth = :y).plot.pointwidths[] ≈ [1, 11, 1]
+    # the default widthrange is (0.25, 7) .* basewidth, and basewidth inherits the theme's 1.5
+    @test kinetic(1:3, [0.0, 1.0, 0.0]; linewidth = :y).plot.pointwidths[] ≈ [0.375, 10.5, 0.375]
     @test kinetic(
         1:3, [0.0, 1.0, 0.0]; linewidth = :y,
         widthrange = (2, 6)
@@ -294,12 +295,12 @@ end
     @test !allequal(rgb.(trail(1:10, 1:10; color = collect(1.0:10)).plot.final_color[]))
 
     @test throws_with(() -> trail(1:10, 1:10; color = :red).plot.final_color[], "must be a number")
-end
 
     # units reach the axis, as for `lines`
     p = trail((1:10)u"s", (2:11)u"V"; alpha = 1)
     @test p.plot.final_x[] == Point2.(1:10, 2:11)
     @test p.axis.dim1_conversion[] isa Makie.UnitfulConversion
+end
 
 @testitem "Trajectory" setup = [Setup] begin
     f = Figure(size = (400, 400))
@@ -340,7 +341,6 @@ end
     record(f, "recipes/trajectory_animation.mp4", X) do _xyz
         xyz[] = push!(xyz[], _xyz)
     end
-end
 
     # the default color is the speed, not a color of the palette
     @test trajectory([0, 1, 3], [0, 0, 0]).plot.parsed_color[] == [1, 1, 2]
@@ -356,6 +356,7 @@ end
     @test p.x[] == [Point2(0, 0), Point2(2, 0), Point2(2, 2000)]
     @test p.parsed_color[] == [2, 2, 2000]
     @test trajectory([0, 1]u"km", [0, 5]u"m", 1:2).plot.x[] == Point3.([0, 1], [0, 5], 1:2)
+end
 
 @testitem "Shadows" setup = [Setup] begin
     f = Figure(size = (400, 400))
@@ -397,12 +398,12 @@ end
     @test length(shadows((1:5)u"m", (1:5)u"m", (1:5)u"m").plot.xs[]) == 5
     lims = ((1.0u"m", 5.0u"m"), (1.0u"m", 5.0u"m"), (1.0u"m", 5.0u"m"))
     @test length(shadows(1:5, 1:5, 1:5; limits = lims).plot.xs[]) == 5
-end
 
     # `Axis3` takes limits as three pairs or as six numbers
     planes(limits) = (p = shadows(1:2, 3:4, 5:6; limits).plot; (p.xs[][1][1], p.ys[][1][2], p.zs[][1][3]))
     @test all(planes((0, 3, 2, 5, 4, 7)) .≈ (3, 5, 4))
     @test planes((0, 3, 2, 5, 4, 7)) == planes(((0, 3), (2, 5), (4, 7)))
+end
 
 @testitem "Traces" setup = [Setup] begin
     f = Figure(size = (800, 200))
@@ -441,7 +442,6 @@ end
     # colours are generated per plotted point, and the points are `zip`ped to the shorter of the two
     p = traces(1:5, 1:2, zeros(10, 2))
     @test length(p.plot.final_x[]) == length(p.plot.final_color[])
-end
 
     # `:even` takes one step for all traces, large enough for the widest neighbors
     function offsets(ranges...)
@@ -464,6 +464,7 @@ end
         @test isequal(p.plot.final_color[], [1, 1, NaN, 2, 2, NaN])
         @test Makie.colorbuffer(p.figure) isa AbstractMatrix
     end
+end
 
 @testitem "SpikeRaster" setup = [Setup] begin
     times = [1.0, 2.0, 2.5, 5.0, 6.0, 6.5, 7.0]
@@ -481,8 +482,8 @@ end
     # up front rather than surfacing as a `BoundsError` from the row lookup.
     @test throws_with(() -> spikeraster([1.0], [0]).plot.ys[], "≥ 1")
     @test throws_with(() -> spikeraster(times, ids; sortby = [1.0]).plot.ys[], "neurons")
-
     @test isempty(spikeraster([Float64[], Float64[]]).plot.ys[]) # no spikes at all
+
     # a `sortby` function is only handed the neurons that actually spiked
     @test length(TimeseriesMakie._raster_rows([10, 10, 3], [1.0, 2.0, 0.5], first, false)) == 10
 end
@@ -499,9 +500,9 @@ end
     @test length(psth((1.0:10.0)u"s").plot.xs[]) > 0
     @test length(psth(fill(2.0u"s", 5)).plot.xs[]) > 0        # a single distinct time
     @test length(psth([1.0, NaN, 2.0, 3.0]).plot.xs[]) > 0    # a non-finite time is dropped
-end
     p = psth([0.0, 1.0]u"s"; binwidth = 250u"ms").plot        # centers and widths share one unit
     @test (p.xs[], p.barwidth[], p.ys[]) == ([0.125, 0.375, 0.625, 0.875], 0.25, [4, 0, 0, 4])
+end
 
 @testitem "RateMap" setup = [Setup] begin
     S = [rand() < 0.15 for _ in 1:20, _ in 1:200]
@@ -516,4 +517,164 @@ end
     @test size(ratemap(rand(Bool, 3, 4); binwidth = 10).plot.Z[]) == (1, 3)
     @test size(ratemap(rand(Bool, 3, 7); binwidth = 2).plot.Z[]) == (3, 3)
     @test throws_with(() -> ratemap(collect(1.0:3), rand(Bool, 3, 7)).plot.Z[], "columns")
+end
+
+@testitem "Kinetic parameterization" setup = [Setup] begin
+    import TimeseriesMakie: crowdwidths, farroom, nearroom, densify, ballradius
+    Point2f = CairoMakie.Point2f
+
+    # --- basewidth inherits the theme, and widthrange/searchradius derive from it ---------------
+    p = kinetic(1:10, 1:10).plot
+    @test p.basewidth[] == 1.5                                   # Makie's own theme default
+    @test p.resolved_widthrange[] == (0.25 * 1.5, 7 * 1.5)
+    @test p.resolved_searchradius[] == 7 * 1.5 / (2 * 0.5)       # maximum(widthrange) / 2crowding
+
+    # a theme with heavier lines carries through without further tuning
+    with_theme(linewidth = 4) do
+        q = kinetic(1:10, 1:10).plot
+        @test q.basewidth[] == 4
+        @test q.resolved_widthrange[] == (1.0, 28.0)
+    end
+    # ... and an explicit basewidth beats the theme
+    @test kinetic(1:10, 1:10; basewidth = 2).plot.resolved_widthrange[] == (0.5, 14.0)
+    # ... and an explicit widthrange beats both
+    @test kinetic(1:10, 1:10; widthrange = (2, 6), basewidth = 9).plot.resolved_widthrange[] ==
+        (2, 6)
+    @test kinetic(1:10, 1:10; searchradius = 3).plot.resolved_searchradius[] == 3
+    # crowding moves the saturation room, so it moves the derived search radius with it
+    @test kinetic(1:10, 1:10; crowding = 0.25).plot.resolved_searchradius[] == 10.5 / 0.5
+
+    # a non-numeric theme linewidth must fail loudly rather than propagate into arithmetic
+    @test throws_with(
+        () -> kinetic(1:10, 1:10; basewidth = :thick).plot.resolved_widthrange[],
+        "basewidth must be a number"
+    )
+
+    # --- gamma ---------------------------------------------------------------------------------
+    @test throws_with(
+        () -> kinetic(1:10, 1:10; gamma = 0.5).plot.pointwidths[],
+        "gamma must be >= 1"
+    )
+    wr, cw = (0.375, 10.5), 0.5
+    sr = wr[2] / (2cw)
+    wiggle = [Point2f(x, 40 + 18sin(x / 2.3) + 6sin(x / 0.31)) for x in range(0, 300; length = 1200)]
+    w1 = crowdwidths(wiggle, wr, cw, sr, 1.0, 0.02)
+    w3 = crowdwidths(wiggle, wr, cw, sr, 3.0, 0.02)
+    @test all(w3 .<= w1 .+ 1.0e-12)                              # gamma >= 1 only ever narrows
+    @test minimum(w3) < minimum(w1)                              # and it does narrow the thin end
+
+    # on a curve with an open stretch the ceiling is reached, and gamma is a fixed point there
+    straight = [Point2f(x, 0.0) for x in range(0, 300; length = 200)]
+    @test maximum(crowdwidths(straight, wr, cw, sr, 1.0, 0.02)) ≈ wr[2]
+    @test maximum(crowdwidths(straight, wr, cw, sr, 4.0, 0.02)) ≈ wr[2]
+
+    # --- the floor must not override the measurement ---------------------------------------------
+    room(P, s) = min.(ballradius(first.(P), last.(P), s), farroom(P, s), nearroom(P, 3s))
+    collides(P, w, r) = count(i -> w[i] / 2 > r[i] * 1.02, eachindex(w)) / length(w)
+    dense = [Point2f(x, 40 + 9sin(x / 0.7) + 4sin(x / 0.17)) for x in range(0, 300; length = 2500)]
+    rn = room(dense, sr)
+    c_new = collides(dense, crowdwidths(dense, wr, cw, sr, 1.0, 0.02), rn)
+    # the historical 1.0 px floor sat well above the room this curve has
+    c_old = collides(dense, crowdwidths(dense, (1.0, 11.0), cw, 11.0, 1.0, 0.02), room(dense, 11.0))
+    # a floor below the tightest room the curve has cannot bind at all
+    c_low = collides(dense, crowdwidths(dense, (0.02, wr[2]), cw, sr, 1.0, 0.02), rn)
+    @test c_new < c_old            # the default floor is a strict improvement on the old one
+    @test c_low < c_new            # and what remains is the floor's doing, not the measurement's
+end
+
+@testitem "Kinetic room terms" setup = [Setup] begin
+    import TimeseriesMakie: farroom, nearroom, densify, ballradius, crowdwidths
+    Point2f = CairoMakie.Point2f
+
+    # --- densify ---------------------------------------------------------------------------------
+    Q, own = densify([Point2f(0, 0), Point2f(10, 0)], 1.0)
+    @test length(Q) == 11 && Q[1] == Point2f(0, 0) && Q[end] == Point2f(10, 0)
+    @test own == vcat(0, fill(1, 10))                # every added point belongs to segment 1
+    @test first(densify([Point2f(0, 0), Point2f(0.2, 0)], 1.0)) ==
+        [Point2f(0, 0), Point2f(0.2, 0)]
+    # a NaN break survives as a break rather than being interpolated across, and the real point
+    # after it is not corrupted by `a + (b - a) * 1` when `a` is NaN
+    QN, _ = densify([Point2f(0, 0), Point2f(NaN, NaN), Point2f(10, 0)], 1.0)
+    @test count(q -> !isfinite(q[1]), QN) == 1
+    @test QN[end] == Point2f(10, 0)
+
+    # --- farroom: a strand with no interior vertex is invisible to ballradius alone ---------------
+    d = 7.0
+    A = [Point2f(x, 0.0) for x in range(0, 300; length = 601)]
+    B = [Point2f(300.0, d), Point2f(0.0, d)]          # one long segment, no interior vertices
+    P = vcat(A, B)
+    @test ballradius(first.(P), last.(P), 1.0e6)[300] > 50        # blind to the strand above
+    @test farroom(P, 1.0e6)[300] ≈ d / 2 rtol = 0.05             # farroom finds it
+
+    # a point's own neighbourhood stays with ballradius, so a smooth curve is untouched
+    phi = range(0, 2pi, length = 400)[1:(end - 1)]
+    circ = [Point2f(40cos(t), 40sin(t)) for t in phi]
+    @test all(>=(39.0), farroom(circ, 1.0e6)[10:(end - 10)])
+
+    # a closed curve must be symmetric: arc distance the short way round, or the two sides of the
+    # seam bind each other and the taper spreads the notch several vertices deep
+    R = 55.0
+    ring = [Point2f(R * cos(2pi * k / 12), R * sin(2pi * k / 12)) for k in 0:12]
+    @test allequal(round.(farroom(ring, 6.0); digits = 8))
+    wring = crowdwidths(ring, (0.375, 10.5), 0.5, 10.5, 1.0, 0.02)
+    @test allequal(round.(wring; digits = 8))
+
+    # a tall, narrow excursion spanning several samples, proportioned like a real EEG artifact:
+    # each flank is one long segment, and the two flanks sit ~1 px apart in space but 10-80 px
+    # apart along the arc. Excluding by ARC distance uses the point's own 98 px segment as the
+    # threshold, which swallows the opposite flank entirely and the spike then draws at full width.
+    base = [Point2f(0.9k, 0.0) for k in 0:120]
+    exc = [
+        Point2f(0.9 * 121, 60.0), Point2f(0.9 * 122, 158.0), Point2f(0.9 * 123, 168.0),
+        Point2f(0.9 * 124, 100.0), Point2f(0.9 * 125, 27.0),
+    ]
+    tail = [Point2f(0.9k, 0.0) for k in 126:240]
+    sp2 = vcat(base, exc, tail)
+    cap2 = 2.69
+    fr = farroom(sp2, cap2)
+    @test fr[123] < 0.6cap2                       # the opposite flank binds it
+    @test fr[125] < 0.6cap2
+    @test all(≈(cap2), fr[20:100])                # the open baseline is untouched
+    # and it carries through to the drawn width
+    w2 = crowdwidths(sp2, (0.3, 3.5), 0.65, cap2, 1.0, 0.02)
+    @test w2[123] < 0.5 * maximum(w2)
+
+    # --- nearroom ---------------------------------------------------------------------------------
+    flat = [Point2f(x, 0.0) for x in range(0, 100; length = 201)]
+    spike = copy(flat)
+    spike[101] = Point2f(spike[101][1], 60.0)                    # one sample, far out
+    nr = nearroom(spike, 18.0)
+    @test nr[101] < 1.0                                          # a one-sample spike has no room
+    @test nr[20] > 8.0                                           # the flat run is untouched
+    @test all(isfinite, nearroom(flat, 18.0)) && all(>(8.0), nearroom(flat, 18.0))
+
+    # sampling coarser than the window must still span a neighbour: a zero chord becomes log(0)
+    # and `slopelimit` then propagates -Inf along the WHOLE curve
+    sparse = [Point2f(30.0k, 0.0) for k in 0:10]
+    @test all(>(0), nearroom(sparse, 5.0))
+    @test all(isfinite, crowdwidths(sparse, (0.375, 10.5), 0.5, 10.5, 1.0, 0.02))
+
+    # --- input that must not fail or erase the stroke ----------------------------------------------
+    widths(P; range = (0.375, 10.5), crowding = 0.5) = crowdwidths(P, range, crowding, 10.5, 1, 0.02)
+    @test (@allocated farroom(Point2f[(0, 0), (1, 0), (1.0e8, 0)], 10.5)) < 4.0e9 # not a point per pixel
+    @test all(==(0.375), widths(Point2f[(0, 0), (100, 0), (NaN, NaN)]; crowding = 0))
+    @test all(>(10), widths(Point2f[(0, 0), (0, 0), (100, 0), (200, 0)]; range = (0.0, 10.5)))
+    for (name, first, second) in ((:widthrange, (1, 11), (0.5, 6.5)), (:searchradius, 10, 4.5))
+        v = Observable{Any}(first)
+        p = kinetic(1:3, 1:3; linewidth = :x, name => v).plot
+        @test p.pointwidths[] == (name === :widthrange ? [1, 6, 11] : [0.375, 5.4375, 10.5])
+        v[] = second
+        @test p.pointwidths[] == (name === :widthrange ? [0.5, 3.5, 6.5] : [0.375, 5.4375, 10.5])
+        @test p.resolved_searchradius[] == (name === :widthrange ? 6.5 : 4.5)
+    end
+
+    # --- NaN safety through the whole pipeline -----------------------------------------------------
+    gapped = vcat(
+        [Point2f(x, 0.0) for x in range(0, 100; length = 100)],
+        [Point2f(NaN, NaN)],
+        [Point2f(x, 20.0) for x in range(100, 200; length = 100)]
+    )
+    @test all(isfinite, farroom(gapped, 10.5))
+    @test all(w -> isfinite(w) || isnan(w), nearroom(gapped, 31.5))
+    @test all(isfinite, crowdwidths(gapped, (0.375, 10.5), 0.5, 10.5, 1.0, 0.02))
 end

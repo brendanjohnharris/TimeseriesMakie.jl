@@ -14,7 +14,10 @@ Plots a line with a varying width.
 - `:x`, `:y` - from that coordinate, mapped onto `widthrange`
 - `<: Number` - constant
 
-`widthrange` = `(1, 11)`: the narrowest and widest the stroke may draw, in pixels.
+`basewidth` = `@inherit linewidth`: the width everything else is scaled against, in pixels.
+
+`widthrange` = `automatic`: the narrowest and widest the stroke may draw, in pixels;
+`(0.25, 7) .* basewidth` by default.
 
 `linewidthscale` = `1`: Scale factor for the line width.
 
@@ -26,13 +29,30 @@ other part of it: for a circle of radius `R` that is `R`, and for two strands `d
 has only to fit inside it. Because the room is measured in pixels, the widths respond to zoom:
 magnify a dense passage and the stroke fattens as its structure becomes resolvable.
 
+Two corrections join that measurement, because the disc test sees only the sampled vertices. A
+segment carrying no vertex is invisible to it, so a strand can pass within a pixel unmeasured
+([`farroom`](@ref)); and a feature that doubles back inside a few stroke widths -- a one-sample
+spike is the extreme -- has no room at all whatever the vertices say ([`nearroom`](@ref)). Both
+return a room, so all three pass through the same encoding.
+
 `crowding` = `0.5`: the fraction of that room the stroke fills. `1` lets two neighbouring
-strands just touch, leaving no visible gap.
+strands just touch, leaving no visible gap. It also fixes the room at which the stroke reaches
+its full width, `maximum(widthrange) / 2crowding`.
+
+`searchradius` = `automatic`: how far the measurement looks, in pixels. Defaults to that same
+room, since looking further costs time and rarely changes the width. Beside a `NaN` gap, or
+where a line is sampled unevenly, the stroke can draw narrower than its room.
+
+`gamma` = `1`: contrast between the two ends, `>= 1`. Applied after the taper and pivoted at the
+widest width, so the ceiling is a fixed point and the stroke only ever narrows. Raise it where a
+curve's room varies too little for the width to read; it cannot be lowered, because below `1` the
+stroke would widen past the room measured for it.
 
 `taper` = `0.02`: the largest relative change in width per pixel travelled along the curve. It
 also sets how far a narrow spot spreads into its surroundings, and the two cannot be separated:
 lower it to flatten the width across an oscillation, raise it to keep isolated thin loops at
-their full width.
+their full width. It bounds the contrast between two points as well, at
+`exp(taper * arc distance)`, raised to the power `gamma`.
 
 `geometry` = `:auto`: how the stroke is drawn. Read once at construction; changing it later has
 no effect.
@@ -56,11 +76,27 @@ _Other attributes are shared with `Makie.Lines`._
     linewidth = :curv
     linewidthscale = 1
     linecap = :round
-    "The narrowest and widest the stroke may draw, in pixels."
-    widthrange = (1, 11)
+    """The width this recipe scales against, in pixels. Inherited from the theme's `linewidth`,
+    so a theme with heavier lines gets a heavier stroke here without further tuning."""
+    basewidth = @inherit linewidth
+    """The narrowest and widest the stroke may draw, in pixels. `automatic` is
+    `(0.25, 7) .* basewidth`. The upper end is close to the default before 0.3.2, `(1, 11)`, under
+    Makie's own theme. The lower end is a clamp, not a measurement, so on a curve packed tighter than it
+    the stroke is still drawn wider than its room; it is set low enough that ordinary data does not
+    reach it, and it should be lowered further for data that does."""
+    widthrange = automatic
     """Fraction of the available room a `:curv` stroke fills. `1` lets two neighbouring strands
     just touch, leaving no visible gap between them."""
     crowding = 0.5
+    """How far the `:curv` measurement looks for room, in pixels. `automatic` is
+    `maximum(widthrange) / 2crowding`, which is exactly the room at which the stroke reaches its
+    full width: searching further costs time and rarely changes the width, searching less puts the full
+    width out of reach."""
+    searchradius = automatic
+    """Contrast between the two ends of a `:curv` stroke; must be `>= 1`. Applied after the taper
+    and pivoted at the widest width, so the ceiling is a fixed point and the stroke can only ever
+    narrow. Raise it where a curve's room varies too little for the width to read."""
+    gamma = 1
     "Largest relative change in a `:curv` width per pixel travelled along the curve."
     taper = 0.02
     """How the stroke is drawn; see the docstring. Read once at construction."""
@@ -214,42 +250,207 @@ function gsmooth(v, s, σ)
 end
 
 """
-    crowdwidths(P, widthrange, crowding, taper)
+    densify(P, delta)
+
+`P` with every segment subdivided so no piece is longer than `delta` pixels, original vertices
+kept. A non-finite segment is left alone, so a `NaN` break survives as a break.
+"""
+function densify(P::AbstractVector{<:Point2}, delta)
+    Q = [P[1]]
+    owner = [0]                  # which original segment each point lies on; 0 for the first vertex
+    for i in 2:length(P)
+        a, b = P[i - 1], P[i]
+        d = norm(b - a)
+        k = (isfinite(d) && d > delta) ? ceil(Int, d / delta) : 1
+        if k == 1
+            push!(Q, b)          # `a + (b - a) * 1` is `b` exactly, but `NaN` when `a` is NaN
+            push!(owner, i - 1)
+        else
+            for j in 1:k
+                push!(Q, a + (b - a) * (j / k))
+                push!(owner, i - 1)
+            end
+        end
+    end
+    return Q, owner
+end
+
+# arc length, with a non-finite step contributing nothing so a `NaN` break cannot poison it
+function arclength(P::AbstractVector{<:Point2})
+    return vcat(
+        0.0, cumsum(
+            [
+                (d = norm(P[i + 1] - P[i]); isfinite(d) ? d : 0.0)
+                    for i in 1:(length(P) - 1)
+            ]
+        )
+    )
+end
+
+# unit normals from the ORIGINAL sampling, as `ballradius` estimates them
+function normals(X, Y)
+    n = length(X)
+    c(v) = [v[clamp(i, 2, n - 1) + 1] - v[clamp(i, 2, n - 1) - 1] for i in 1:n] ./ 2
+    tx, ty = c(X), c(Y)
+    L = max.(hypot.(tx, ty), eps())
+    return -ty ./ L, tx ./ L
+end
+
+"""
+    farroom(P, cap)
+
+Room lost to a part of the curve that is distant along the arc but close in space, saturating at
+`cap`.
+
+[`ballradius`](@ref) tests only against the sampled vertices, so a long segment carrying no
+vertex is invisible to it: two strands can pass within a pixel and neither will measure the
+other. This densifies the curve and tests against that instead, excluding only the two segments
+that meet at the point itself. Refining those would drive the measurement to zero, since the
+tangent-disc radius at any polyline vertex that turns is zero in the limit; every other segment is
+a genuinely different part of the curve and is allowed to bind.
+
+Excluding by segment rather than by arc distance matters wherever the sampling is uneven. A
+threshold in arc length is set by the point's own segment, so a single long segment widens the
+exclusion until it swallows the opposite flank of a narrow spike -- the one thing that should have
+bound the stroke -- and the spike then draws at full width.
+
+Segment indices run cyclically on a closed curve, so the seam is not excluded from itself.
+"""
+function farroom(P::AbstractVector{<:Point2}, cap)
+    n = length(P)
+    out = fill(float(cap), n)
+    n < 3 && return out
+    X, Y = first.(P), last.(P)
+    ok = isfinite.(X) .& isfinite.(Y)
+    D, owner = densify(P, max(1.0, arclength(P)[end] / 1.0e7)) # bounds the memory when zoomed far in
+    closed = ok[1] && ok[n] && norm(P[n] - P[1]) <= 1.0e-9
+    # the two segments meeting at `i`, cyclically on a closed curve so the seam is not self-binding
+    m = n - 1
+    own(i) = closed ? (mod1(i - 1, m), mod1(i, m)) : (i - 1, i)
+    nx, ny = normals(X, Y)
+    cell = 2cap
+    buckets = Dict{Tuple{Int, Int}, Vector{Int}}()
+    for j in eachindex(D)
+        (isfinite(D[j][1]) && isfinite(D[j][2])) || continue
+        push!(get!(buckets, (floor(Int, D[j][1] / cell), floor(Int, D[j][2] / cell)), Int[]), j)
+    end
+    for i in 1:n
+        (ok[i] && isfinite(nx[i])) || continue
+        cx, cy = floor(Int, X[i] / cell), floor(Int, Y[i] / cell)
+        o1, o2 = own(i)
+        rp = rm = float(cap)
+        for ox in -1:1, oy in -1:1
+            for j in get(buckets, (cx + ox, cy + oy), Int[])
+                (owner[j] == o1 || owner[j] == o2) && continue   # my own two segments
+                dx, dy = D[j][1] - X[i], D[j][2] - Y[i]
+                s2 = dx * dx + dy * dy
+                s2 < 1.0e-12 && continue
+                proj = dx * nx[i] + dy * ny[i]
+                if proj > 1.0e-9
+                    rp = min(rp, s2 / (2proj))
+                elseif proj < -1.0e-9
+                    rm = min(rm, s2 / (-2proj))
+                end
+            end
+        end
+        out[i] = min(rp, rm)
+    end
+    return out
+end
+
+"""
+    nearroom(P, win)
+
+Room lost to the curve doubling back on itself within `win` pixels of arc: half the chord it
+spans over that window.
+
+This is the one case no distance test can reach. At the tip of a single-sample spike the two
+strands are the tip's own arc-neighbourhood, so excluding that neighbourhood excludes them, and
+not excluding it collapses every smooth vertex instead. Three points also cannot distinguish a
+spike from an arc -- the circumradius is the same -- so the discriminating quantity is how far
+the curve doubles back, which is what the chord measures. A straight or gently curved stretch
+spans a chord equal to its arc and returns more room than any width could use, so it is untouched.
+"""
+function nearroom(P::AbstractVector{<:Point2}, win)
+    n = length(P)
+    n < 3 && return fill(Inf, n)
+    s = arclength(P)
+    return map(1:n) do i
+        a = i
+        while a > 1 && s[i] - s[a - 1] <= win
+            a -= 1
+        end
+        b = i
+        while b < n && s[b + 1] - s[i] <= win
+            b += 1
+        end
+        # a sampling step wider than the window would leave a == b == i and a zero chord, which
+        # log-domain `slopelimit` then propagates as -Inf along the WHOLE curve
+        a = min(a, max(1, i - 1))
+        b = max(b, min(n, i + 1))
+        d = norm(P[b] - P[a])
+        isfinite(d) && (d > 0 || s[b] > s[a]) ? d / 2 : Inf # a repeated point is not a turn
+    end
+end
+
+"""
+    crowdwidths(P, widthrange, crowding, searchradius, gamma, taper)
 
 One width per point of the pixel-space path `P`, so that the stroke fits the room the curve has.
 
-`ballradius` gives that room; `crowding` is the fraction of it the stroke fills (1 means two
+`ballradius`, `farroom` and `nearroom` between them give that room; `crowding` is the fraction
+of it the stroke fills (1 means two
 neighbouring strands just touch, leaving no visible gap). The bound is then eroded over a disc,
 and finally limited to a relative rate of change of `taper` per pixel travelled along the curve:
 a *relative* limit, because a change from 1 to 2 px reads as strongly as one from 5 to 10 px.
 """
-function crowdwidths(P::AbstractVector{<:Point2}, (wmin, wmax), crowding, taper)
+function crowdwidths(
+        P::AbstractVector{<:Point2}, (wmin, wmax), crowding, searchradius, gamma, taper
+    )
+    gamma >= 1 || throw(
+        ArgumentError(
+            "gamma must be >= 1, got $gamma; below 1 the stroke widens past its measured room"
+        )
+    )
     n = length(P)
     n < 3 && return fill(float(wmax), n)
+    crowding > 0 || return fill(float(wmin), n)
     X, Y = first.(P), last.(P)
     step = hypot.(diff(X), diff(Y))
     s = vcat(0.0, cumsum(map(d -> isfinite(d) ? d : 0.0, step)))   # a NaN gap must not poison it
-    b = clamp.(crowding .* 2 .* ballradius(X, Y, wmax), wmin, wmax)
-    b = spatialmin(X, Y, b, 2 * wmax)
-    w = exp.(slopelimit(log.(b), s, taper))
-    return max.(gsmooth(w, s, 4.0), wmin)
+    # room at which the stroke reaches its full width; derived, never a parameter, because it
+    # duplicates `crowding` exactly
+    roomref = wmax / (2crowding)
+    r = min.(
+        ballradius(X, Y, searchradius),      # near field, at the sampling scale
+        farroom(P, searchradius),            # a distant strand passing close by
+        nearroom(P, 3 * searchradius)        # the curve doubling back within a few widths
+    )
+    b = clamp.(wmax .* clamp.(r ./ roomref, 0, 1), wmin, wmax)
+    b = spatialmin(X, Y, b, 2 * searchradius)
+    w = gsmooth(exp.(slopelimit(log.(b), s, taper)), s, 4.0)
+    # Contrast last, pivoted at `wmax`. Before the taper, thinning a peak's surroundings drags the
+    # peak down with them and the ceiling is lost; after it, `w == wmax` is a fixed point. And
+    # `w <= wmax` with `gamma >= 1` gives `w' <= w`, so the stroke still fits the room measured.
+    gamma == 1 || (w = wmax .* (w ./ wmax) .^ gamma)
+    return max.(w, wmin)
 end
 
 """
-    widthprofile(mode, xy, P, widthrange, crowding, taper)
+    widthprofile(mode, xy, P, widthrange, crowding, searchradius, gamma, taper)
 
 One width per point, from `mode`: a `Number` for a constant width, `:x` or `:y` for that
 coordinate mapped onto `widthrange`, or `:curv` for the room the curve has at each point.
 
 `xy` are the data-space points and `P` the same points in pixels; only `:curv` needs `P`.
 """
-function widthprofile(mode, xy, P, widthrange, crowding, taper)
+function widthprofile(mode, xy, P, widthrange, crowding, searchradius, gamma, taper)
     mode isa Number && return fill(float(mode), length(xy))
     mode === :x && return towidths(first.(xy), widthrange)
     mode === :y && return towidths(last.(xy), widthrange)
     mode === :curv ||
         throw(ArgumentError("linewidth must be :curv, :x, :y or a Number, got $mode"))
-    return crowdwidths(P, widthrange, crowding, taper)
+    return crowdwidths(P, widthrange, crowding, searchradius, gamma, taper)
 end
 
 # one width per `interleave`d endpoint: a segment takes the mean of its two point widths.
@@ -426,12 +627,33 @@ function Makie.plot!(plot::Kinetic{<:Tuple{<:Vector{<:Point{2, T}}}}) where {T <
         plot, Point2f; input_name = :x,
         output_name = :pixel_points, output_space = :pixel
     )
+    # `automatic` resolves against the theme rather than against a hardcoded pixel count, so a
+    # theme with heavier lines carries through. `searchradius` follows `widthrange`, since the room
+    # worth searching for is exactly the room the widest stroke needs.
+    map!(plot.attributes, [:widthrange, :basewidth], :resolved_widthrange) do wr, bw
+        wr === automatic || return Float64.(Tuple(wr)) # one type, so that it can be updated
+        bw isa Real || throw(
+            ArgumentError(
+                "basewidth must be a number, got $(repr(bw)); set `widthrange` explicitly, or " *
+                    "`basewidth`, if the theme's `linewidth` is not a pixel count"
+            )
+        )
+        return Float64.((0.25 * bw, 7 * bw))
+    end
+    map!(
+        plot.attributes, [:searchradius, :resolved_widthrange, :crowding], :resolved_searchradius
+    ) do sr, wr, crowding
+        Float64(sr === automatic ? maximum(wr) / (2crowding) : sr)
+    end
     map!(
         plot.attributes,
-        [:linewidth, :x, :pixel_points, :widthrange, :crowding, :taper, :linewidthscale],
+        [
+            :linewidth, :x, :pixel_points, :resolved_widthrange, :crowding,
+            :resolved_searchradius, :gamma, :taper, :linewidthscale,
+        ],
         :pointwidths
-    ) do mode, xy, P, wr, crowding, taper, lscale
-        widthprofile(mode, xy, P, wr, crowding, taper) .* lscale
+    ) do mode, xy, P, wr, crowding, sr, gamma, taper, lscale
+        widthprofile(mode, xy, P, wr, crowding, sr, gamma, taper) .* lscale
     end
     rasterize = pop_rasterize!(plot)
     geometry = plot.geometry[] # read once, like `doband` in spectrumplot
