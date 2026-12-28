@@ -127,8 +127,9 @@ end
     g = spectrumplot(f * u"Hz", s * u"V"; width = 2000u"mV")
     @test (g.plot.yl[], g.plot.yu[]) == band(2)
     g = spectrumplot(f * u"Hz", s[:, 1] * u"V"; width = 2) # one spectrum has no ribbon
-    spectrumplot!(g.axis, f * u"Hz", s[:, 2] * u"V")
-    @test Makie.colorbuffer(g) isa AbstractMatrix
+    p = spectrumplot!(g.axis, f * u"Hz", s[:, 2] * u"V")
+    Makie.colorbuffer(g)
+    @test [q.plots[1].converted[][1] for q in (g.plot, p)] == [Point2.(f, s[:, i]) for i in 1:2]
 end
 
 @testitem "plotspectrum labels" setup = [ToolsSetup] begin

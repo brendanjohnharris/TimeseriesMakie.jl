@@ -26,8 +26,9 @@
     for spikes in (S, permutedims(S))
         @test spikeraster(spikes; sortby = first).plot.ys[] == [2, 2]
     end
-    @test Makie.colorbuffer(spikeraster(ts, [1, 2, 1])) isa AbstractMatrix
-    @test Makie.colorbuffer(ratemap(ts, parent(S))) isa AbstractMatrix
+    drawn(p) = only(p.plot.plots).converted[]
+    @test drawn(spikeraster(ts, [1, 2, 1])) == (Point2.(1:3, [1, 2, 1]),)
+    @test drawn(ratemap(ts, parent(S)))[3] == permutedims(parent(S))
     @test_throws "DimensionError" ratemap(Quantity{Float64}[1u"s", 2000u"ms", 3u"s"], parent(S)) # not at 1, 2000, and 3
 end
 
