@@ -16,6 +16,7 @@ function Makie.convert_arguments(::Type{<:TimeseriesMakie.SpikeRaster}, S::Abstr
         return ([t[I[1]] for I in idx], [I[2] for I in idx])
     end
 end
+TimeseriesMakie.nneurons(S::AbstractToolsMatrix) = size(S, 3 - DimensionalData.dimnum(S, 𝑡))
 
 # spike train → the pooled spike times for a PSTH
 function Makie.convert_arguments(::Type{<:TimeseriesMakie.PSTH}, S::AbstractToolsMatrix)

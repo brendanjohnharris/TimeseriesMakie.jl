@@ -117,6 +117,19 @@ end
     @test (p.yl[], p.yu[]) == band(2)
     @test minimum(band(20)[1]) == -7 # a linear axis shows the whole band
     @test minimum(last, spectrumplot(f, s; width = 20).plot.plots[1].converted[][1]) == -7
+
+    S = Observable(s) # one spectrum has a ribbon if it replaces several
+    p = spectrumplot(f, S; width = 2).plot
+    S[] = s[:, 1:1]
+    @test (vec(p.yl[]), vec(p.yu[])) == ([1, 3, 5], [3, 5, 7])
+
+    @test_throws "DimensionError" band(2u"V")
+    g = spectrumplot(f * u"Hz", s * u"V"; width = 2000u"mV")
+    @test (g.plot.yl[], g.plot.yu[]) == band(2)
+    g = spectrumplot(f * u"Hz", s[:, 1] * u"V"; width = 2) # one spectrum has no ribbon
+    p = spectrumplot!(g.axis, f * u"Hz", s[:, 2] * u"V")
+    Makie.colorbuffer(g)
+    @test [q.plots[1].converted[][1] for q in (g.plot, p)] == [Point2.(f, s[:, i]) for i in 1:2]
 end
 
 @testitem "plotspectrum labels" setup = [ToolsSetup] begin

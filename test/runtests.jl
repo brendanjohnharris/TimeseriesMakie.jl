@@ -497,6 +497,43 @@ end
 
     # a `sortby` function is only handed the neurons that actually spiked
     @test length(TimeseriesMakie._raster_rows([10, 10, 3], [1.0, 2.0, 0.5], first, false)) == 10
+
+    trains = [[1.0, 3.0], Float64[]]
+    @test spikeraster(trains; rev = true).plot.ys[] == [2, 2]
+    for spikes in (trains, Any[trains...], Bool[1 1; 0 0])
+        @test spikeraster(spikes; sortby = [2, 1]).plot.ys[] == [2, 2]
+        @test throws_with(() -> spikeraster(spikes; sortby = [1]).plot.ys[], "neurons")
+    end
+    @test spikeraster(trains[1], [1, 1]; sortby = [2, 1]).plot.ys[] == [2, 2]
+
+    struct Recording{T} # a type of another package
+        times::T
+    end
+    Makie.convert_arguments(::Type{<:SpikeRaster}, r::Recording) = (r.times, [1, 1, 2])
+    Makie.convert_single_argument(::Recording) = [Point2f(1, 1)] # for other plots
+    g = spikeraster(Recording([1.0, 2.0, 3.0]u"s"); sortby = :rate)
+    @test Makie.colorbuffer(g) isa AbstractMatrix
+    @test g.plot.ys[] == [2, 2, 1]
+
+    g = spikeraster(1:3, identity)
+    @test g.plot.ys[] == 1:3
+    Makie.update!(g.plot, 1:3, [1, 2, 1])
+    @test g.plot.ys[] == [1, 2, 1]
+    g = spikeraster(1:3, ["a", "b", "a"]; axis = (; dim2_conversion = Makie.CategoricalConversion()))
+    @test g.plot.ys[] == [1, 2, 1]
+    Makie.update!(g.plot, 1:3, Any[:c, "d", :c])
+    @test g.plot.ys[] == [1, 2, 1]
+    @test spikeraster(Makie.OffsetArray(Bool[1 0 1; 0 1 0], 2:3, 1:3)).plot.ys[] == [2, 3, 2]
+
+    spikes = Observable{Any}(trains)
+    g = spikeraster(spikes; sortby = :rate)
+    @test Makie.colorbuffer(g) isa AbstractMatrix
+    @test g.plot.ys[] == [2, 2]
+    spikes[] = [trains..., [2.0]]
+    Makie.update!(g.plot; sortby = first)
+    @test g.plot.ys[] == [2, 2, 3]
+    spikes[] = Recording([1.0, 2.0, 3.0])
+    @test g.plot.ys[] == [1, 1, 2]
 end
 
 @testitem "PSTH" setup = [Setup] begin

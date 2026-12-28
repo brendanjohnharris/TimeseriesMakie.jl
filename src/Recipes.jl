@@ -1,6 +1,14 @@
 using Makie
 import Makie: Colorant
 
+# Makie converts two arguments to the units of the axis before `plot!`; as one pair, they keep their own.
+struct PairedArguments <: Makie.ConversionTrait end
+function Makie.expand_dimensions(::PairedArguments, x::AbstractVector, y::AbstractArray)
+    types = (eltype(x), eltype(y))
+    return all(isconcretetype, types) && any(T -> T <: Quantity{<:Real}, types) ? (x => y,) : nothing
+end
+Makie.convert_arguments(::PairedArguments, args::Pair) = Tuple(args)
+
 include("recipes/trail.jl")
 include("recipes/kinetic.jl")
 include("recipes/trajectory.jl")
