@@ -727,6 +727,58 @@ end
     @test all(isfinite, crowdwidths(gapped, (0.375, 10.5), 0.5, 10.5, 1.0, 0.02))
 end
 
+@testsnippet PixelWidths begin
+    # One data unit per pixel, including at the edges of the axis.
+    function widths(points; widthrange = (1, 11), size = (240, 160))
+        f = Figure(; size, figure_padding = 0)
+        ax = Axis(f[1, 1]; limits = (0, size[1], 0, size[2]))
+        hidedecorations!(ax)
+        hidespines!(ax)
+        p = kinetic!(ax, points; widthrange)
+        Makie.colorbuffer(f)
+        return p.pointwidths[]
+    end
+    circle(r, turns = 1) = [
+        Point2f(120 + r * cospi(t), 80 + r * sinpi(t))
+            for t in range(0, 2turns; length = 200turns)
+    ]
+end
+
+@testitem "Kinetic repeated orbits" setup = [Setup, PixelWidths] begin
+    # Five passes through the same circle have the same 60 px of room.
+    for turns in (1, 5)
+        @test median(widths(circle(60, turns))) ≈ 11
+    end
+    t = range(0, 10π; length = 1000)
+    g = kinetic(cos.(t), sin.(t))
+    Makie.colorbuffer(g)
+    @test median(g.plot.pointwidths[]) ≈ 7 * 1.5
+end
+
+@testitem "Kinetic zero lower limit" setup = [Setup, PixelWidths] begin
+    back = Point2f.([10:40:210; 170:-40:10], 60)
+    stem = Point2f[(10, 60), (80, 60), (115, 60), (115, 100), (115, 60), (160, 60), (230, 60)]
+    for points in (back, stem, circle(10))
+        w = widths(points; widthrange = (0, 11))
+        @test all(>(0), w)
+        @test maximum(w) > 1
+    end
+end
+
+@testitem "Kinetic repeated samples" setup = [Setup, PixelWidths] begin
+    corner = Point2f[(10, 60), (100, 60), (100, 140)]
+    @test widths(corner[[1, 2, 2, 2, 3]]) ≈ fill(11, 5)
+    sine = Point2f.(10:10:230, 80 .+ 30sinpi.((0:22) ./ 11))
+    @test widths(repeat(sine; inner = 2)) ≈ repeat(widths(sine); inner = 2)
+end
+
+@testitem "Kinetic small loops" setup = [Setup, PixelWidths] begin
+    # A tangent disk fits inside the circle. Allow for the polygon and smoothing.
+    for r in (5, 8, 10, 12)
+        @test median(widths(circle(r))) ≈ min(r, 11) rtol = 0.2
+    end
+end
+
 @testitem "Trail and trajectory on date axes" setup = [Setup] begin
     using Makie.Dates
     dates = DateTime(2026) .+ Hour.(0:3)
@@ -769,6 +821,28 @@ end
     @test all((p.xs[][1][1], p.ys[][1][2], p.zs[][1][3]) .≈ (3, 5, 4))
 end
 
+@testitem "Kinetic search allocations" setup = [Setup, PixelWidths] begin
+    import TimeseriesMakie: farroom
+    function bytes(P)
+        farroom(P, 11.0)
+        return @allocated farroom(P, 11.0)
+    end
+    zoom(z) = Point2f[(-200z, -50z), (120, 80), (200z, -50z)]
+    @test bytes(zoom(400)) < 4 * bytes(zoom(1))
+
+    # At fixed sample count, long excursions should not cost a point per pixel.
+    for n in (500, 2000)
+        x = range(0, 240; length = n)
+        y = sinpi.((1:n) .* sqrt(2))
+        @test bytes(Point2f.(x, 80 .+ 70y)) < 5 * bytes(Point2f.(x, 80 .+ y))
+    end
+
+    # The second strand is outside the viewport and both its ends are far away.
+    # It still leaves only 2 px of room on the lower edge.
+    P = [Point2f.(0:240, 0); Point2f[(NaN, NaN), (1000, -4), (-1000, -4)]]
+    @test widths(P)[121] ≈ 2 atol = 0.01
+end
+
 @testitem "Trace color units" setup = [Setup] begin
     y = Quantity[1.0u"s", 1500u"ms", 2.0u"s"]
     Z = [1.0 3 5; 2 4 6]
@@ -776,6 +850,16 @@ end
     @test traces(1:2, reverse(y), Z).plot.final_color[][1:3:end] == [2, 1.5, 1]
     y[2] = 1u"m"
     @test_throws "DimensionError" traces(1:2, y, Z).plot.final_color[]
+end
+
+@testitem "Kinetic constant and zero widths" setup = [Setup] begin
+    with_theme(linewidth = [1, 2, 3]) do
+        @test kinetic(1:3, 1:3; linewidth = 2).plot.pointwidths[] == fill(2, 3)
+    end
+    @test kinetic(1:3, 1:3; linewidth = 3, widthrange = nothing).plot.pointwidths[] == fill(3, 3)
+    with_theme(linewidth = 0) do
+        @test kinetic(1:3, 1:3).plot.pointwidths[] == zeros(3)
+    end
 end
 
 @testitem "Trajectory color updates" setup = [Setup] begin
@@ -796,6 +880,12 @@ end
     @test only(p.plots).color[] == [3, 2, 1]
 end
 
+@testitem "Kinetic straight runs" setup = [Setup, PixelWidths] begin
+    for x in ([10, 11, 230], [10, 11, 12], 0:18:234, [10, 110, NaN, 114, 230])
+        @test widths(Point2f.(x, 60)) ≈ fill(11, length(x))
+    end
+end
+
 @testitem "Traces with negative even offset" setup = [Setup] begin
     Z = [0.0 2 1; 1 3 2; 0 2 1]
     # Moving the second trace below the first takes a step of 3.
@@ -810,4 +900,71 @@ end
     # Only the second sum is exactly 2.
     @test spikeraster(trains; sortby = sum).plot.ys[] == [2, 2, 1, 1]
     @test spikeraster(trains; sortby = (s::Vector{Float64}) -> sum(s)).plot.ys[] == [2, 2, 1, 1]
+end
+
+@testsnippet SampledOrbit begin
+    orbit(r, turns, n) = [
+        Point2(200 + r * cospi(t), 200 + r * sinpi(t))
+            for t in range(0, 2turns; length = n)
+    ]
+end
+
+@testitem "Kinetic coarse repeated orbits" setup = [Setup, PixelWidths, SampledOrbit] begin
+    # The five passes share a radius, but their vertices are out of phase.
+    for (r, n) in ((60, 20), (190, 20), (190, 40))
+        p = orbit(r, 5, 5n + 2)
+        @test median(widths(p; size = (400, 400))) ≈ 11
+    end
+end
+
+@testitem "Kinetic partial and winding loops" setup = [Setup, PixelWidths, SampledOrbit] begin
+    # Stopping between turns leaves the radius of the tangent disk unchanged.
+    for r in (5, 10), turns in (0.9, 1.02, 1.5, 3.3)
+        p = orbit(r, turns, round(Int, 100turns))
+        @test median(widths(p; size = (400, 400))) ≈ r rtol = 0.1
+    end
+end
+
+@testitem "Kinetic orbits with bends and inflections" setup = [Setup, PixelWidths] begin
+    # One period has room for a wide stroke. More periods follow the same curve, out of phase.
+    function vanderpol(periods)
+        u, w = 2.0, 0.0
+        path = Point2f[]
+        for k in 1:(20_000 + periods * 8860) # 8860 steps per period
+            u, w = u + 0.001w, w + 0.001 * (3 * (1 - u^2) * w - u)
+            k > 20_000 && k % 20 == 0 && push!(path, (120 + 50u, 80 + 14w))
+        end
+        return path
+    end
+    @test median(widths(vanderpol(4))) > 0.8 * median(widths(vanderpol(1)))
+
+    # Both directions along a curve with inflections, in an ordinary axis with rounded pixel coordinates.
+    x = sin.(range(0, 20; length = 400))
+    for f in (identity, x -> x^2, x -> x^3 - x / 2)
+        g = kinetic(x, f.(x); widthrange = (0, 11))
+        Makie.colorbuffer(g)
+        @test median(g.plot.pointwidths[]) ≈ 11 rtol = 0.05
+    end
+end
+
+@testitem "Kinetic collinear retracing" setup = [Setup, PixelWidths] begin
+    x = 200 .+ 150sin.(range(0, 20; length = 400))
+    for widthrange in ((0, 11), (1, 11))
+        w = widths(Point2.(x, x); widthrange, size = (400, 400))
+        @test median(w) ≈ 11
+        @test minimum(w[abs.(x .- 200) .< 100]) ≈ 11 # well clear of either turn
+    end
+end
+
+@testitem "Kinetic nearly coincident strands" setup = [Setup] begin
+    f = Figure(size = (400, 400), figure_padding = 0)
+    ax = Axis(f[1, 1]; limits = (0, 400, 0, 400))
+    hidedecorations!(ax)
+    hidespines!(ax)
+    blank = copy(Makie.colorbuffer(f; px_per_unit = 1))
+    x = [20:40:340; 300:-40:20]
+    y = [fill(200.0, 9); fill(200.0001, 8)]
+    kinetic!(ax, x, y; widthrange = (0, 11), color = :black)
+    image = Makie.colorbuffer(f; px_per_unit = 1)
+    @test any(image[:, 100:250] .!= blank[:, 100:250]) # the middle of the stroke is visible
 end

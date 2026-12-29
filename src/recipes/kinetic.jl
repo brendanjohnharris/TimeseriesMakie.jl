@@ -33,15 +33,16 @@ Two corrections join that measurement, because the disc test sees only the sampl
 segment carrying no vertex is invisible to it, so a strand can pass within a pixel unmeasured
 ([`farroom`](@ref)); and a feature that doubles back inside a few stroke widths -- a one-sample
 spike is the extreme -- has no room at all whatever the vertices say ([`nearroom`](@ref)). Both
-return a room, so all three pass through the same encoding.
+return a room, so all three pass through the same encoding. Before the logarithmic taper,
+the width is bounded below by 1/8 px (or the upper width limit if smaller), so a
+near-coincidence cannot erase the stroke.
 
 `crowding` = `0.5`: the fraction of that room the stroke fills. `1` lets two neighbouring
 strands just touch, leaving no visible gap. It also fixes the room at which the stroke reaches
 its full width, `maximum(widthrange) / 2crowding`.
 
 `searchradius` = `automatic`: how far the measurement looks, in pixels. Defaults to that same
-room, since looking further costs time and rarely changes the width. Beside a `NaN` gap, or
-where a line is sampled unevenly, the stroke can draw narrower than its room.
+room, since looking further costs time and rarely changes the width.
 
 `gamma` = `1`: contrast between the two ends, `>= 1`. Applied after the taper and pivoted at the
 widest width, so the ceiling is a fixed point and the stroke only ever narrows. Raise it where a
@@ -141,34 +142,33 @@ the osculating radius by itself, so curvature is the limit of the same formula r
 separate case. Only points within `2cap` can bind the result, so they are bucketed into cells of
 that size and only the neighbouring nine are scanned, giving expected `O(n)`.
 """
-function ballradius(X, Y, cap)
+function ballradius(X, Y, cap, directions = nothing)
     n = length(X)
     out = fill(float(cap), n)
     n < 3 && return out
     ok = isfinite.(X) .& isfinite.(Y)
-    c(v) = [v[clamp(i, 2, n - 1) + 1] - v[clamp(i, 2, n - 1) - 1] for i in 1:n] ./ 2
-    tx, ty = c(X), c(Y)
-    L = max.(hypot.(tx, ty), eps())
-    nx, ny = -ty ./ L, tx ./ L                       # unit normal
+    nx, ny = isnothing(directions) ? normals(X, Y) : directions
     cell = 2cap
     key(i) = (floor(Int, X[i] / cell), floor(Int, Y[i] / cell))
     buckets = Dict{Tuple{Int, Int}, Vector{Int}}()
+    empty = Int[]
     for i in 1:n
-        ok[i] && push!(get!(buckets, key(i), Int[]), i)
+        ok[i] && push!(get!(Vector{Int}, buckets, key(i)), i)
     end
     for i in 1:n
         (ok[i] && isfinite(nx[i])) || continue
         cx, cy = key(i)
+        tol = normaltol(X[i], Y[i])
         rp = rm = float(cap)
         for ox in -1:1, oy in -1:1
-            for j in get(buckets, (cx + ox, cy + oy), Int[])
+            for j in get(buckets, (cx + ox, cy + oy), empty)
                 dx, dy = X[j] - X[i], Y[j] - Y[i]
                 s2 = dx * dx + dy * dy
                 s2 < 1.0f-12 && continue
                 proj = dx * nx[i] + dy * ny[i]
-                if proj > 1.0f-9
+                if proj > tol
                     rp = min(rp, s2 / (2proj))
-                elseif proj < -1.0f-9
+                elseif proj < -tol
                     rm = min(rm, s2 / (-2proj))
                 end
             end
@@ -187,9 +187,10 @@ function spatialmin(X, Y, b, ρ; p = 4)
     out = collect(float.(b))
     ok = isfinite.(X) .& isfinite.(Y)
     buckets = Dict{Tuple{Int, Int}, Vector{Int}}()
+    empty = Int[]
     key(i) = (floor(Int, X[i] / ρ), floor(Int, Y[i] / ρ))
     for i in 1:n
-        ok[i] && push!(get!(buckets, key(i), Int[]), i)
+        ok[i] && push!(get!(Vector{Int}, buckets, key(i)), i)
     end
     for i in 1:n
         ok[i] || continue
@@ -197,7 +198,7 @@ function spatialmin(X, Y, b, ρ; p = 4)
         acc = 0.0
         cnt = 0
         for ox in -1:1, oy in -1:1
-            for j in get(buckets, (cx + ox, cy + oy), Int[])
+            for j in get(buckets, (cx + ox, cy + oy), empty)
                 (X[i] - X[j])^2 + (Y[i] - Y[j])^2 > ρ^2 && continue
                 acc += b[j]^-p
                 cnt += 1
@@ -287,13 +288,120 @@ function arclength(P::AbstractVector{<:Point2})
     )
 end
 
-# unit normals from the ORIGINAL sampling, as `ballradius` estimates them
-function normals(X, Y)
+# A gap ends an arc, but the two runs can still crowd one another.
+function finiteruns(X, Y)
+    runs = Tuple{UnitRange{Int}, Bool}[]
+    a = 1
+    for i in 1:(length(X) + 1)
+        if i > length(X) || !isfinite(X[i]) || !isfinite(Y[i])
+            b = i - 1
+            if a <= b
+                # Float32 angles can leave a small gap at the seam.
+                closed = b > a + 1 && hypot(X[b] - X[a], Y[b] - Y[a]) < 1.0e-3
+                push!(runs, (a:b, closed))
+            end
+            a = i + 1
+        end
+    end
+    return runs
+end
+
+# At a near-coincidence, rounding the two pixel coordinates can dominate the projection.
+normaltol(x, y) = clamp(2eps(float(max(abs(x), abs(y)))), 1.0e-9, 1 / 64)
+
+# Unit normals from the original sampling, cyclic at the seam of a closed run.
+function normals(X, Y, runs = finiteruns(X, Y))
     n = length(X)
-    c(v) = [v[clamp(i, 2, n - 1) + 1] - v[clamp(i, 2, n - 1) - 1] for i in 1:n] ./ 2
+    c(v) = [v[clamp(i, 2, n - 1) + 1] - v[clamp(i, 2, n - 1) - 1] for i in 1:n]
     tx, ty = c(X), c(Y)
+    for (run, closed) in runs
+        length(run) < 3 && continue
+        a, b = first(run), last(run)
+        if closed
+            tx[a] = tx[b] = X[a + 1] - X[b - 1]
+            ty[a] = ty[b] = Y[a + 1] - Y[b - 1]
+            continue
+        end
+        for (i, step) in ((a, 1), (b, -1))
+            u = Vec2(X[i + step] - X[i], Y[i + step] - Y[i])
+            v = Vec2(tx[i], ty[i]) * step
+            # On a smooth return use the tangent of the three-point circle at the end itself.
+            norm(2u - v) < min(norm(u), norm(v - u)) || continue
+            if any(j -> abs(j - i) > 3 && (X[j] - X[i])^2 + (Y[j] - Y[i])^2 < 9dot(u, u), run)
+                tx[i], ty[i] = u * (dot(v, v) / dot(u, u)) - v
+            end
+        end
+    end
     L = max.(hypot.(tx, ty), eps())
     return -ty ./ L, tx ./ L
+end
+
+# A binary tree of bounding boxes over consecutive segments. Leaf j owns the
+# samples up to and including P[j], also for the first point after a gap.
+function segmentbounds(P)
+    m = nextpow(2, length(P))
+    lo = fill(Point2d(Inf, Inf), 2m)
+    hi = fill(Point2d(-Inf, -Inf), 2m)
+    for j in eachindex(P)
+        b = P[j]
+        all(isfinite, b) || continue
+        a = j > 1 && all(isfinite, P[j - 1]) ? P[j - 1] : b
+        lo[m + j - 1] = min.(a, b)
+        hi[m + j - 1] = max.(a, b)
+    end
+    for k in (m - 1):-1:1
+        lo[k] = min.(lo[2k], lo[2k + 1])
+        hi[k] = max.(hi[2k], hi[2k + 1])
+    end
+    return lo, hi
+end
+
+# How far the path turns at each vertex, in radians; `Inf` where it turns by 45° or more.
+function turns(P)
+    out = zeros(length(P))
+    for i in 2:(length(P) - 1)
+        u, v = P[i] - P[i - 1], P[i + 1] - P[i]
+        c, d = abs(cross(u, v)), dot(u, v)
+        isfinite(d) && (out[i] = c < d ? atan(c, d) : Inf)
+    end
+    return out
+end
+
+function segmentroom(p, normal, a, b, r, stop, lower, upper, invdiameter, turn)
+    # Project the 2r search interval onto the sample indices of densify(P, 1).
+    v = b - a
+    d = norm(v)
+    if isfinite(d) && d > 1
+        n = ceil(Int, d)
+        delta = Point2d(v)
+        t = dot(Point2d(p) - a, delta) / dot(delta, delta)
+        # A chord of length d cuts about d²/(8R) inside the tangent circle.
+        residual(u) = abs(dot(u, normal) - invdiameter * dot(u, u))
+        overlap = 0 <= t <= 1 && all(lower .< max.(a, b)) && all(min.(a, b) .< upper)
+        tol = overlap ? clamp(abs(invdiameter) * d^2 / 4, 1 / 64, 0.5) : 4normaltol(p...)
+        # Near an inflection that circle is flat, so the turn per step gives the error: about d * turn / 8.
+        same = isfinite(turn) && abs(dot(v, normal)) <= d * turn && abs(cross(p - a, v)) <= d * min(0.5, d * turn / 4)
+        if same || residual(a - p) <= tol && residual(b - p) <= tol
+            lo = hi = n
+        else
+            radius = 2r / d
+            lo = max(1, floor(Int, n * (t - radius)))
+            hi = min(n, ceil(Int, n * (t + radius)))
+        end
+    else
+        lo = hi = n = 1
+    end
+    for j in lo:hi
+        q = n == 1 ? b : oftype(b, a + v * (j / n))
+        dx, dy = q - p
+        s2 = dx * dx + dy * dy
+        s2 < 1.0e-12 && continue
+        proj = abs(dx * normal[1] + dy * normal[2])
+        proj > normaltol(p...) || continue
+        r = min(r, s2 / (2proj))
+        r <= stop && break
+    end
+    return r
 end
 
 """
@@ -304,56 +412,67 @@ Room lost to a part of the curve that is distant along the arc but close in spac
 
 [`ballradius`](@ref) tests only against the sampled vertices, so a long segment carrying no
 vertex is invisible to it: two strands can pass within a pixel and neither will measure the
-other. This densifies the curve and tests against that instead, excluding only the two segments
+other. This tests samples at most one pixel apart on each segment, excluding the two segments
 that meet at the point itself. Refining those would drive the measurement to zero, since the
-tangent-disc radius at any polyline vertex that turns is zero in the limit; every other segment is
-a genuinely different part of the curve and is allowed to bind.
+tangent disk at a polyline corner has zero radius in the limit. Where another pass follows
+the same arc, only its vertices count, since a chord cuts inside the arc. A chord belongs to
+such a pass if it lies within its own sampling error, at most half a pixel, of the local tangent
+circle, or of the point itself where the path turns smoothly.
 
 Excluding by segment rather than by arc distance matters wherever the sampling is uneven. A
 threshold in arc length is set by the point's own segment, so a single long segment widens the
 exclusion until it swallows the opposite flank of a narrow spike -- the one thing that should have
 bound the stroke -- and the spike then draws at full width.
 
-Segment indices run cyclically on a closed curve, so the seam is not excluded from itself.
+Segment indices run cyclically on a closed curve. Bounding boxes exclude segments that cannot
+touch either tangent disk, so zooming in does not allocate a sample for every offscreen pixel.
 """
 function farroom(P::AbstractVector{<:Point2}, cap)
-    n = length(P)
-    out = fill(float(cap), n)
-    n < 3 && return out
+    out = fill(float(cap), length(P))
+    length(P) < 3 && return out
     X, Y = first.(P), last.(P)
-    ok = isfinite.(X) .& isfinite.(Y)
-    D, owner = densify(P, max(1.0, arclength(P)[end] / 1.0e7)) # bounds the memory when zoomed far in
-    closed = ok[1] && ok[n] && norm(P[n] - P[1]) <= 1.0e-9
-    # the two segments meeting at `i`, cyclically on a closed curve so the seam is not self-binding
-    m = n - 1
-    own(i) = closed ? (mod1(i - 1, m), mod1(i, m)) : (i - 1, i)
-    nx, ny = normals(X, Y)
-    cell = 2cap
-    buckets = Dict{Tuple{Int, Int}, Vector{Int}}()
-    for j in eachindex(D)
-        (isfinite(D[j][1]) && isfinite(D[j][2])) || continue
-        push!(get!(buckets, (floor(Int, D[j][1] / cell), floor(Int, D[j][2] / cell)), Int[]), j)
-    end
-    for i in 1:n
-        (ok[i] && isfinite(nx[i])) || continue
-        cx, cy = floor(Int, X[i] / cell), floor(Int, Y[i] / cell)
-        o1, o2 = own(i)
-        rp = rm = float(cap)
-        for ox in -1:1, oy in -1:1
-            for j in get(buckets, (cx + ox, cy + oy), Int[])
-                (owner[j] == o1 || owner[j] == o2) && continue   # my own two segments
-                dx, dy = D[j][1] - X[i], D[j][2] - Y[i]
-                s2 = dx * dx + dy * dy
-                s2 < 1.0e-12 && continue
-                proj = dx * nx[i] + dy * ny[i]
-                if proj > 1.0e-9
-                    rp = min(rp, s2 / (2proj))
-                elseif proj < -1.0e-9
-                    rm = min(rm, s2 / (-2proj))
+    runs = finiteruns(X, Y)
+    return farroom!(out, P, 0.0, runs, normals(X, Y, runs))
+end
+
+function farroom!(out, P, stop, runs, (nx, ny))
+    n = length(P)
+    lo, hi = segmentbounds(P)
+    m = length(lo) ÷ 2
+    turn = turns(P)
+    for (run, closed) in runs
+        a, b = first(run), last(run)
+        for i in run
+            isfinite(nx[i]) || continue
+            p = P[i]
+            own = closed && i in (a, b) ? (b - 1, a) : (i - 1, i)
+            normal = Vec2(nx[i], ny[i])
+            prev, next = P[max(1, own[1])], P[min(n, own[2] + 1)]
+            lower, upper = min.(prev, p, next), max.(prev, p, next)
+            u = (prev == p ? next : prev) - p
+            invdiameter = dot(u, normal) / dot(u, u) # signed 1 / (2R)
+            r = out[i]
+            k = 1
+            while r > stop
+                if all(lo[k] .<= p .+ 2r) && all(hi[k] .>= p .- 2r)
+                    if k < m
+                        k *= 2 # visit the left child
+                        continue
+                    end
+                    j = k - m + 1
+                    if !(j - 1 in own)
+                        a1 = max(1, j - 1)
+                        r = segmentroom(p, normal, P[a1], P[j], r, stop, lower, upper, invdiameter, max(turn[i], turn[a1], turn[j]))
+                    end
                 end
+                while isodd(k) # climb to the next unvisited right sibling
+                    k ÷= 2
+                end
+                k == 0 && break
+                k += 1
             end
+            out[i] = r
         end
-        out[i] = min(rp, rm)
     end
     return out
 end
@@ -361,36 +480,35 @@ end
 """
     nearroom(P, win)
 
-Room lost to the curve doubling back on itself within `win` pixels of arc: half the chord it
-spans over that window.
-
-This is the one case no distance test can reach. At the tip of a single-sample spike the two
-strands are the tip's own arc-neighbourhood, so excluding that neighbourhood excludes them, and
-not excluding it collapses every smooth vertex instead. Three points also cannot distinguish a
-spike from an arc -- the circumradius is the same -- so the discriminating quantity is how far
-the curve doubles back, which is what the chord measures. A straight or gently curved stretch
-spans a chord equal to its arc and returns more room than any width could use, so it is untouched.
+Room lost to a sharp reversal within `win` pixels of arc, measured by half the chord over
+that window. The window stops at gaps. A short chord alone can span a whole smooth turn
+or a retraced line, so it counts only if successive steps turn at least 90° off the line.
+This catches a one-sample spike whose two flanks are both excluded by [`farroom`](@ref).
 """
-function nearroom(P::AbstractVector{<:Point2}, win)
-    n = length(P)
-    n < 3 && return fill(Inf, n)
-    s = arclength(P)
-    return map(1:n) do i
-        a = i
-        while a > 1 && s[i] - s[a - 1] <= win
-            a -= 1
-        end
-        b = i
-        while b < n && s[b + 1] - s[i] <= win
-            b += 1
-        end
-        # a sampling step wider than the window would leave a == b == i and a zero chord, which
-        # log-domain `slopelimit` then propagates as -Inf along the WHOLE curve
-        a = min(a, max(1, i - 1))
-        b = max(b, min(n, i + 1))
-        d = norm(P[b] - P[a])
-        isfinite(d) && (d > 0 || s[b] > s[a]) ? d / 2 : Inf # a repeated point is not a turn
+function nearroom(P::AbstractVector{<:Point2}, win, runs = finiteruns(first.(P), last.(P)), s = arclength(P))
+    function sharp(j)
+        u, v = P[j] - P[j - 1], P[j + 1] - P[j]
+        return dot(u, v) <= 0 && abs(cross(u, v)) > 1.0e-3 * max(norm(u), norm(v)) # closer flanks are one line, up to rounding
     end
+    room = fill(Float64(win), length(P))
+    for (run, _) in runs
+        length(run) < 3 && continue
+        lo, hi = first(run), last(run)
+        for i in run
+            a = b = i
+            while a > lo && (a == i || s[i] - s[a - 1] <= win)
+                a -= 1
+            end
+            while b < hi && (b == i || s[b + 1] - s[i] <= win)
+                b += 1
+            end
+            d = norm(P[b] - P[a])
+            if d < 0.99 * (s[b] - s[a]) && any(sharp, (a + 1):(b - 1))
+                room[i] = d / 2
+            end
+        end
+    end
+    return room
 end
 
 """
@@ -399,9 +517,8 @@ end
 One width per point of the pixel-space path `P`, so that the stroke fits the room the curve has.
 
 `ballradius`, `farroom` and `nearroom` between them give that room; `crowding` is the fraction
-of it the stroke fills (1 means two
-neighbouring strands just touch, leaving no visible gap). The bound is then eroded over a disc,
-and finally limited to a relative rate of change of `taper` per pixel travelled along the curve:
+of it the stroke fills (1 means two neighbouring strands just touch, leaving no visible gap).
+The bound is then eroded over a disc, and finally limited to a relative rate of change of `taper` per pixel travelled along the curve:
 a *relative* limit, because a change from 1 to 2 px reads as strongly as one from 5 to 10 px.
 """
 function crowdwidths(
@@ -414,20 +531,27 @@ function crowdwidths(
     )
     n = length(P)
     n < 3 && return fill(float(wmax), n)
-    crowding > 0 || return fill(float(wmin), n)
+    crowding > 0 && searchradius > 0 && wmax > 0 || return fill(float(wmin), n)
+    keep = [i == 1 || P[i] != P[i - 1] for i in 1:n]
+    if !all(keep) # held samples change neither the tangents nor the smoothing weights
+        w = crowdwidths(P[keep], (wmin, wmax), crowding, searchradius, gamma, taper)
+        return w[cumsum(keep)]
+    end
     X, Y = first.(P), last.(P)
     step = hypot.(diff(X), diff(Y))
     s = vcat(0.0, cumsum(map(d -> isfinite(d) ? d : 0.0, step)))   # a NaN gap must not poison it
     # room at which the stroke reaches its full width; derived, never a parameter, because it
     # duplicates `crowding` exactly
     roomref = wmax / (2crowding)
-    r = min.(
-        ballradius(X, Y, searchradius),      # near field, at the sampling scale
-        farroom(P, searchradius),            # a distant strand passing close by
-        nearroom(P, 3 * searchradius)        # the curve doubling back within a few widths
-    )
+    runs = finiteruns(X, Y)
+    directions = normals(X, Y, runs)
+    r = min.(ballradius(X, Y, searchradius, directions), nearroom(P, 3 * searchradius, runs, s))
+    if any(>(1), step) # shorter segments add no samples
+        farroom!(r, P, wmin / (2crowding), runs, directions)
+    end
     b = clamp.(wmax .* clamp.(r ./ roomref, 0, 1), wmin, wmax)
-    b = spatialmin(X, Y, b, 2 * searchradius)
+    # A vanishing width would propagate along the entire stroke through the log taper.
+    b = max.(spatialmin(X, Y, b, 2 * searchradius), min(wmax, 1 / 8))
     w = gsmooth(exp.(slopelimit(log.(b), s, taper)), s, 4.0)
     # Contrast last, pivoted at `wmax`. Before the taper, thinning a peak's surroundings drags the
     # peak down with them and the ceiling is lost; after it, `w == wmax` is a fixed point. And
@@ -630,7 +754,8 @@ function Makie.plot!(plot::Kinetic{<:Tuple{<:Vector{<:Point{2, T}}}}) where {T <
     # `automatic` resolves against the theme rather than against a hardcoded pixel count, so a
     # theme with heavier lines carries through. `searchradius` follows `widthrange`, since the room
     # worth searching for is exactly the room the widest stroke needs.
-    map!(plot.attributes, [:widthrange, :basewidth], :resolved_widthrange) do wr, bw
+    map!(plot.attributes, [:widthrange, :basewidth, :linewidth], :resolved_widthrange) do wr, bw, mode
+        mode isa Number && return (Float64(mode), Float64(mode))
         wr === automatic || return Float64.(Tuple(wr)) # one type, so that it can be updated
         bw isa Real || throw(
             ArgumentError(
