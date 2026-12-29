@@ -33,7 +33,7 @@ Two corrections join that measurement, because the disc test sees only the sampl
 segment carrying no vertex is invisible to it, so a strand can pass within a pixel unmeasured
 ([`farroom`](@ref)); and a feature that doubles back inside a few stroke widths -- a one-sample
 spike is the extreme -- has no room at all whatever the vertices say ([`nearroom`](@ref)). Both
-return a room, so all three pass through the same encoding. Before the logarithmic taper,
+return a room, so all three pass through the same encoding. Before the taper,
 the width is bounded below by 1/8 px (or the upper width limit if smaller), so a
 near-coincidence cannot erase the stroke.
 
@@ -49,7 +49,8 @@ widest width, so the ceiling is a fixed point and the stroke only ever narrows. 
 curve's room varies too little for the width to read; it cannot be lowered, because below `1` the
 stroke would widen past the room measured for it.
 
-`taper` = `0.02`: the largest relative change in width per pixel travelled along the curve. It
+`taper` = `0.02`: the largest relative change in width per pixel travelled along the curve. The
+change slows to zero as the stroke reaches its full width, so a taper has no visible corner. It
 also sets how far a narrow spot spreads into its surroundings, and the two cannot be separated:
 lower it to flatten the width across an oscillation, raise it to keep isolated thin loops at
 their full width. It bounds the contrast between two points as well, at
@@ -125,6 +126,10 @@ end
 # map a profile onto `widthrange`. A constant profile lands mid-range (see `minmax`), so a
 # straight line draws at a uniform width instead of vanishing behind `NaN`.
 towidths(l, (lo, hi)) = minmax(l) .* (hi - lo) .+ lo
+
+# Strands closer than this are one line, up to the rounding of their pixel coordinates. Keep it far
+# below a pixel: the flanks of a narrow spike in a long recording are this alike, and must stay thin.
+normaltol(x, y) = clamp(2eps(float(max(abs(x), abs(y)))), 1 / 4096, 1 / 64)
 
 """
     ballradius(X, Y, cap)
@@ -225,6 +230,24 @@ function slopelimit(b, s, L)
     return w
 end
 
+# Where a run starts or ends on another pass of the curve, it takes the width of that pass, or the
+# stroke would step there. `reach` excludes the run's own first pixels.
+function shareends!(v, P, runs, s, reach)
+    for (run, closed) in runs, i in (first(run), last(run))
+        closed && continue
+        p = P[i]
+        for j in 2:length(P)
+            a, b = P[j - 1], P[j]
+            all(min.(a, b) .< p .+ 1) && all(max.(a, b) .> p .- 1) || continue # also skips gaps
+            j in run && min(abs(s[j] - s[i]), abs(s[j - 1] - s[i])) < reach && continue
+            d = b - a
+            t = iszero(d) ? 0.0 : clamp(dot(p - a, d) / dot(d, d), 0, 1)
+            norm(a + t * d - p) < 1 && (v[i] = min(v[i], v[j - 1] + t * (v[j] - v[j - 1])))
+        end
+    end
+    return v
+end
+
 # Gaussian in arc length, rounding the corners where cones meet. `σ` is in pixels, so uneven
 # sampling does not change the amount of smoothing.
 function gsmooth(v, s, σ)
@@ -305,9 +328,6 @@ function finiteruns(X, Y)
     end
     return runs
 end
-
-# At a near-coincidence, rounding the two pixel coordinates can dominate the projection.
-normaltol(x, y) = clamp(2eps(float(max(abs(x), abs(y)))), 1.0e-9, 1 / 64)
 
 # Unit normals from the original sampling, cyclic at the seam of a closed run.
 function normals(X, Y, runs = finiteruns(X, Y))
@@ -488,7 +508,7 @@ This catches a one-sample spike whose two flanks are both excluded by [`farroom`
 function nearroom(P::AbstractVector{<:Point2}, win, runs = finiteruns(first.(P), last.(P)), s = arclength(P))
     function sharp(j)
         u, v = P[j] - P[j - 1], P[j + 1] - P[j]
-        return dot(u, v) <= 0 && abs(cross(u, v)) > 1.0e-3 * max(norm(u), norm(v)) # closer flanks are one line, up to rounding
+        return dot(u, v) <= 0 && abs(cross(u, v)) > normaltol(P[j]...) * max(norm(u), norm(v)) # closer flanks are one line
     end
     room = fill(Float64(win), length(P))
     for (run, _) in runs
@@ -518,7 +538,8 @@ One width per point of the pixel-space path `P`, so that the stroke fits the roo
 
 `ballradius`, `farroom` and `nearroom` between them give that room; `crowding` is the fraction
 of it the stroke fills (1 means two neighbouring strands just touch, leaving no visible gap).
-The bound is then eroded over a disc, and finally limited to a relative rate of change of `taper` per pixel travelled along the curve:
+The bound is then eroded over a disc, and finally limited to a relative rate of change of `taper` per pixel travelled along the curve,
+which falls to zero at full width:
 a *relative* limit, because a change from 1 to 2 px reads as strongly as one from 5 to 10 px.
 """
 function crowdwidths(
@@ -552,7 +573,11 @@ function crowdwidths(
     b = clamp.(wmax .* clamp.(r ./ roomref, 0, 1), wmin, wmax)
     # A vanishing width would propagate along the entire stroke through the log taper.
     b = max.(spatialmin(X, Y, b, 2 * searchradius), min(wmax, 1 / 8))
-    w = gsmooth(exp.(slopelimit(log.(b), s, taper)), s, 4.0)
+    # Limiting this function of the width rather than its logarithm lets the relative rate of change
+    # fall from `taper` to 0 at full width: w = wmax * sech(v / 2)^2 solves w' = taper * w * sqrt(1 - w / wmax).
+    v = slopelimit(-2acosh.(sqrt.(max.(wmax ./ b, 1))), s, taper)
+    v = slopelimit(shareends!(v, P, runs, s, 3wmax), s, taper)
+    w = wmax .* sech.(gsmooth(v, s, 4.0) ./ 2) .^ 2
     # Contrast last, pivoted at `wmax`. Before the taper, thinning a peak's surroundings drags the
     # peak down with them and the ceiling is lost; after it, `w == wmax` is a fixed point. And
     # `w <= wmax` with `gamma >= 1` gives `w' <= w`, so the stroke still fits the room measured.

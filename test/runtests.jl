@@ -956,15 +956,52 @@ end
     end
 end
 
-@testitem "Kinetic nearly coincident strands" setup = [Setup] begin
-    f = Figure(size = (400, 400), figure_padding = 0)
-    ax = Axis(f[1, 1]; limits = (0, 400, 0, 400))
-    hidedecorations!(ax)
-    hidespines!(ax)
-    blank = copy(Makie.colorbuffer(f; px_per_unit = 1))
-    x = [20:40:340; 300:-40:20]
-    y = [fill(200.0, 9); fill(200.0001, 8)]
-    kinetic!(ax, x, y; widthrange = (0, 11), color = :black)
-    image = Makie.colorbuffer(f; px_per_unit = 1)
-    @test any(image[:, 100:250] .!= blank[:, 100:250]) # the middle of the stroke is visible
+@testitem "Kinetic parallel strands" setup = [Setup, PixelWidths] begin
+    # There and back, `d` px apart, with a pointed and a square turn.
+    pointed(d) = Point2f[[(x, 100) for x in 20:40:300]; [(x, 100 + d) for x in 280:-40:20]]
+    square(d) = Point2f[[(x, 100) for x in 20:40:300]; [(x, 100 + d) for x in 300:-40:20]]
+    for pair in (pointed, square)
+        room(d) = widths(pair(d); widthrange = (0, 11), size = (340, 200))
+        for d in (0, 1.0e-4)
+            @test all(>(10), room(d)) # one line, up to rounding
+        end
+        for d in (0.01, 0.2, 0.5, 1, 4)
+            @test all(w -> isapprox(w, max(d / 2, 1 / 8); rtol = 0.25), room(d))
+        end
+    end
+end
+
+@testitem "Kinetic narrow spikes in long recordings" setup = [Setup] begin
+    # The flanks of a spike lie a small fraction of a pixel apart, but the spike must stay thin.
+    for n in (1000, 10_000), shape in ([1], [1, 1], [0.5, 1, 0.5], [0.2, 0.7, 1, 0.7, 0.2])
+        y = fill(20.0, n)
+        y[n ÷ 2 .+ eachindex(shape)] .+= 100shape
+        w = TimeseriesMakie.crowdwidths(Point2f.((1:n) .* 400 / n, y), (1, 11), 0.5, 11, 1, 0.02)
+        @test maximum(w[y .> 80]) < 1.5
+    end
+end
+
+@testitem "Kinetic gradual taper" setup = [Setup, PixelWidths] begin
+    # A crossing in the middle of two long strands.
+    leg = 0:300
+    P = Point2f[[(20 + x, 50 + x / 3) for x in leg]; [(NaN, NaN)]; [(20 + x, 150 - x / 3) for x in leg]]
+    w = widths(P; size = (340, 200))[eachindex(leg)]
+    ds = hypot(1, 1 / 3)
+    @test minimum(w) < 2
+    @test w[1] > 10
+    @test maximum(abs, diff(log.(w))) <= 0.02ds * (1 + 1.0e-6)
+    @test maximum(abs, diff(w)) < 0.5 * 0.02ds * 11 # a constant relative rate has its steepest slope at full width
+end
+
+@testitem "Kinetic start of a repeated orbit" setup = [Setup, PixelWidths] begin
+    # The path starts on a side of a rounded square, near a corner that narrows every later pass.
+    corner(x, y, a) = [Point2f(x + 4cosd(t), y + 4sind(t)) for t in a:5:(a + 90)]
+    side(a, b) = [Point2f(a + (b - a) * t) for t in range(0, 1; length = 60)[2:(end - 1)]]
+    corners = [corner(210, 160, 0), corner(30, 160, 90), corner(30, 30, 180), corner(210, 30, 270)]
+    turn = reduce(vcat, [[corners[k]; side(corners[k][end], corners[mod1(k + 1, 4)][1])] for k in 1:4])
+    P = repeat(circshift(turn, -25), 3)
+    w = widths(P; size = (240, 200))
+    n = length(turn)
+    @test w[1] ≈ w[1 + n] rtol = 0.05
+    @test w[end] ≈ w[end - n] rtol = 0.05
 end
