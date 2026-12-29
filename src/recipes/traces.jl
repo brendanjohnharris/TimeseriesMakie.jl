@@ -12,6 +12,7 @@ The axes show the units of `x` and `Z`.
 
     - `:even`: The same step between all traces, large enough that no two neighbors overlap. The traces
       are stacked downwards, or upwards if any of them already lies above the previous one.
+      A negative `offset` reverses the stacking direction.
     - `:close`: With `offset = 1`, each trace is placed just above the previous one, so that the two touch.
 
 - `offset` = `1`: The offset factor (offset * spacing)
@@ -30,7 +31,20 @@ end
 struct TraceColumns <: Makie.ConversionTrait end
 Makie.conversion_trait(::Type{<:Traces}) = TraceColumns()
 function Makie.expand_dimensions(::TraceColumns, x, y, Z::AbstractMatrix)
-    return (x, Z, eltype(y) <: Quantity ? ustrip.(y) : y)
+    return traceargs(x, y, Z, eltype(y) <: Quantity)
+end
+function traceargs(x, y, Z, labeled)
+    if eltype(y) <: Quantity
+        y = isconcretetype(eltype(y)) || isempty(y) ? ustrip.(y) : ustrip.(unit(first(y)), y)
+    end
+    # Keep labeled data in one argument when the coordinates already use axis units.
+    if labeled && eltype(x) <: Real && eltype(Z) <: Real && !(eltype(y) <: Makie.Dates.TimeType)
+        return ((x, Z, y),)
+    end
+    return (x, Z, y)
+end
+function Makie.convert_arguments(P::Type{<:Traces}, args::Tuple{AbstractVector, AbstractMatrix, AbstractVector})
+    return Makie.convert_arguments(P, args...)
 end
 function Makie.convert_arguments(::Type{<:Traces}, x, Z::AbstractMatrix, y)
     return map(Makie.convert_single_argument, (x, y, Z))
@@ -68,7 +82,9 @@ function Makie.plot!(
                 lo, hi = minimum.(columns), maximum.(columns)
                 space = maximum(lo[2:end] .- hi[1:(end - 1)])
                 below, above = lo[1:(end - 1)] .- hi[2:end], hi[1:(end - 1)] .- lo[2:end] # steps that place a trace clear of the previous one
-                if any(below .< space .< above)
+                if offset < 0
+                    space = space < zero(space) ? -maximum(above) : -minimum(below)
+                elseif any(below .< space .< above)
                     space = space < zero(space) ? minimum(below) : maximum(above)
                 end
             end
@@ -83,9 +99,11 @@ function Makie.plot!(
             end
         else
             if unit(spacing) === NoUnits
-                spacing = spacing * unit(eltype(args[2])) # the unit of the values before their conversion
+                raw = length(args) == 3 && args[2] isa AbstractMatrix ? args[2] : Z
+                u = eltype(raw) <: Quantity && !isempty(raw) ? unit(first(raw)) : unit(eltype(Z))
+                spacing *= u
             end
-            spacing = Makie.convert_dim_value(conversions, 2, spacing)
+            spacing isa Quantity && (spacing = Makie.convert_dim_value(conversions, 2, spacing))
             c .= (0:(length(c) - 1)) .* (spacing * offset) # cumulative, as for the symbolic modes
         end
         stacked_Z = Z .+ c'

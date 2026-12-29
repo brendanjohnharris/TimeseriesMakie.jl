@@ -143,3 +143,70 @@ end
     plotspectrum!(ax, S)
     @test (ax.xlabel[], ax.ylabel[]) == ("Frequency", rich("Power"))
 end
+
+@testitem "Reused spectrum labels" setup = [ToolsSetup] begin
+    f = Figure()
+    ax = Axis(f[1, 1])
+    x = [1.0, 2, 3]
+    voltage = ToolsArray(x * u"V", 𝑓(x * u"Hz"))
+    current = ToolsArray(x * u"A", 𝑓(x * u"kHz"))
+    plotspectrum!(ax, voltage)
+    empty!(ax)
+    plotspectrum!(ax, current)
+    Makie.colorbuffer(f)
+    @test (ax.xlabel[], ax.ylabel[]) == ("Frequency (kHz)", "Spectral density (A)")
+
+    ax.xlabel = "Frequency (custom)"
+    empty!(ax)
+    plotspectrum!(ax, voltage)
+    @test (ax.xlabel[], ax.ylabel[]) == ("Frequency (custom)", "Spectral density (V)")
+    ax = Axis(f[1, 2]; ylabel = "Spectral density (A)")
+    plotspectrum!(ax, voltage)
+    @test ax.ylabel[] == "Spectral density (A)"
+end
+
+@testitem "Log spectrum without DC" setup = [ToolsSetup] begin
+    s = [1.0e-28 1 1; 1 3 5; 2 4 6; 3 5 7]
+    for width in (6, 8)
+        g = spectrumplot(0:3, s; width, axis = (; yscale = log10))
+        Makie.colorbuffer(g)
+        @test g.plot.x[] == 1:3
+        @test g.plot.bandlower[][1] ≈ 0.5 # half the smallest positive observation at 1:3
+        @test g.axis.finallimits[].origin[2] > 0.1
+    end
+end
+
+@testitem "Invalid spectrum widths" setup = [ToolsSetup] begin
+    s = [1.0 3; 2 4; 3 5]
+    band(width) = spectrumplot(1:3, s; width).plot.yl[]
+    for width in (extrema, x -> -1, x -> "bad", [-2, 1, -3], [1, 2], -1, (-1, 2), (maximum, minimum), :none, Makie.automatic)
+        @test_throws "ArgumentError: `width`" band(width)
+    end
+    for width in (false, nothing)
+        @test all(isnan, band(width))
+    end
+end
+
+@testitem "Spectrum bands with NaN gaps" setup = [ToolsSetup] begin
+    using Statistics
+    for gap in ([NaN, NaN, NaN], [2, NaN, 6])
+        s = repeat([2.0 4 6], 6, 1)
+        s[3, :] = gap
+        # The other rows have mean 4 and sample standard deviation 2.
+        for (width, half) in ((std, 1), ((minimum, maximum), 2), ([2, 2, NaN, 2, 2, 2], 1))
+            @test begin
+                g = spectrumplot(1:6, s; width, average = mean)
+                Makie.colorbuffer(g)
+                g.plot.x[] == [1, 2, 4, 5, 6] &&
+                    g.plot.yl[] == fill(4 - half, 5) && g.plot.yu[] == fill(4 + half, 5)
+            end
+        end
+    end
+    # The band can also have a gap while the line is continuous.
+    @test begin
+        s = repeat([2.0 4 6], 3, 1)
+        g = spectrumplot(1:3, s; width = ([2, NaN, 2], [6, 6, NaN]))
+        Makie.colorbuffer(g)
+        isequal(g.plot.yl[], [2, NaN, 2]) && isequal(g.plot.yu[], [6, 6, NaN])
+    end
+end

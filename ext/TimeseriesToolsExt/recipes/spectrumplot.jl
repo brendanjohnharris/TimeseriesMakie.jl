@@ -55,9 +55,39 @@ Makie.conversion_trait(::Type{<:SpectrumPlot}) = TimeseriesMakie.PairedArguments
 
 "A `width` as plain numbers in the unit `u`, since `band!` supports neither units nor a `ToolsArray`."
 plainwidth(width, u) = width
-plainwidth(width::Quantity, u) = ustrip(u, width)
+function plainwidth(width::Quantity, u)
+    try
+        return ustrip(u, width)
+    catch err
+        err isa Unitful.DimensionError || rethrow()
+        throw(ArgumentError("`width` has incompatible units. $(sprint(showerror, err))"))
+    end
+end
 plainwidth(width::AbstractVector, u) = map(w -> plainwidth(w, u), collect(width))
 plainwidth(width::Union{Pair, Tuple}, u) = map(w -> plainwidth(w, u), Tuple(width))
+
+function checkwidth(width, n)
+    isnothing(width) && return
+    valid(w) = w isa Real && !isinf(w)
+    distance(w) = valid(w) && !(w < 0) # NaN marks a gap
+    if width isa AbstractVector
+        length(width) == n && all(distance, width) && return
+    elseif width isa Tuple{AbstractVector, AbstractVector}
+        lo, hi = width
+        length(lo) == length(hi) == n && all(valid, lo) && all(valid, hi) && !any(lo .> hi) && return
+    elseif width isa Tuple{Real, Real}
+        all(distance, width) && return
+    elseif distance(width)
+        return
+    end
+    throw(
+        ArgumentError(
+            "`width` must give a finite nonnegative width, one width per frequency ($n), " *
+                "two nonnegative distances, or ordered lower and upper bounds for each frequency. " *
+                "Use NaN for gaps and (minimum, maximum) for extrema."
+        )
+    )
+end
 
 function Makie.plot!(
         plot::SpectrumPlot{
@@ -69,7 +99,7 @@ function Makie.plot!(
     )
     map!(
         plot.attributes, [:f, :s, :nonnegative, :average, :width],
-        [:x, :y, :yl, :yu, :doband]
+        [:x, :y, :yl, :yu, :doband, :bandfloor]
     ) do f, s, nn, average, width
         if size(s, 2) == 1 # We are ok with units, no band
             doband = false
@@ -89,6 +119,7 @@ function Makie.plot!(
                     map(width[2], eachrow(s)),
                 )
             end
+            checkwidth(width, size(s, 1))
             y = map(average, eachrow(s))
         else
             y = s
@@ -104,8 +135,6 @@ function Makie.plot!(
             yu = y .+ last(width)
         elseif width isa Tuple{<:AbstractVector, <:AbstractVector}
             yl, yu = width
-        elseif doband && !(width isa Union{Number, Nothing})
-            throw(ArgumentError("`width` must be a number, a vector, a function, or a pair of numbers or functions; got $width"))
         end
 
         if nn
@@ -117,13 +146,19 @@ function Makie.plot!(
         y = y[idxs]
         yl = yl[idxs]
         yu = yu[idxs]
-        return (x, y, yl, yu, doband)
+        bandfloor = Inf
+        if any(l -> l <= zero(l), yl)
+            positive(v) = v > 0 ? v : Inf
+            low = minimum(positive, y; init = Inf)
+            rows = idxs isa Colon ? idxs : vec(idxs)
+            bandfloor = minimum(positive, view(s, rows, :); init = low) / 2
+        end
+        return (x, y, yl, yu, doband, bandfloor)
     end
 
     # a log axis cannot show a lower bound at or below zero, so end the band under the data instead
-    map!(plot.attributes, [:yl, :y, :s, :transform_func], [:bandlower]) do yl, y, s, tf
+    map!(plot.attributes, [:yl, :bandfloor, :transform_func], [:bandlower]) do yl, bandfloor, tf
         tf isa Tuple && tf[2] in (log, log2, log10) || return (yl,)
-        bandfloor = minimum(v -> v > 0 ? v : Inf, [y; vec(ustripall(s))]; init = Inf) / 2 # as `barplot` does
         return (map(l -> l <= 0 ? bandfloor : l, yl),)
     end
 
@@ -223,6 +258,20 @@ TimeseriesMakie.spectrumplot(args...; kwargs...) = spectrumplot(args...; kwargs.
 TimeseriesMakie.spectrumplot!(args...; kwargs...) = spectrumplot!(args...; kwargs...)
 
 # * plotspectrum; modifies axis, not a recipe
+const spectrum_labels = WeakKeyDict{Observable, Bool}() # empty!(ax) keeps the labels
+function spectrumlabel!(label, name, u)
+    if label[] == "" || get(spectrum_labels, label, false)
+        if !haskey(spectrum_labels, label)
+            on(label) do _
+                spectrum_labels[label] = false # a later assignment belongs to the user
+            end
+        end
+        label[] = u == NoUnits ? name : "$name ($u)"
+        spectrum_labels[label] = true
+    end
+    return
+end
+
 function label_spectrum!(ax, f, s)
     uf = unit(eltype(f))
     ux = unit(eltype(s))
@@ -255,12 +304,8 @@ function label_spectrum!(ax, f, s)
 
     ax.xscale = log10
     ax.yscale = log10
-    if ax.xlabel[] == ""
-        ax.xlabel = uf == NoUnits ? "Frequency" : "Frequency ($uf)"
-    end
-    if ax.ylabel[] == ""
-        ax.ylabel = ux == NoUnits ? "Spectral density" : "Spectral density ($ux)"
-    end
+    spectrumlabel!(ax.xlabel, "Frequency", uf)
+    spectrumlabel!(ax.ylabel, "Spectral density", ux)
     return f, s
 end
 """

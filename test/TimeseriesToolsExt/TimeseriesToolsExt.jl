@@ -125,3 +125,21 @@ end
     S[] = 2Z .* u"V"
     @test points(p) == Point2.(1:3, 2Z)
 end
+
+@testitem "Unitless traces on converted axes" setup = [ToolsSetup] begin
+    using Makie.Dates
+    Z = [1.0 3; 2 4; 3 5]
+    S = ToolsArray(Z, (𝑡(1:3), Var(1:2)))
+    dates = DateTime(2026) .+ Hour.(1:3)
+    for (x, y) in (((1:3)u"s", 1:3), (1:3, (1:3)u"V"), (dates, 1:3)), first in (true, false)
+        @test begin
+            f = Figure()
+            ax = Axis(f[1, 1])
+            first && lines!(ax, x, y)
+            p = traces!(ax, S; spacing = 1)
+            first || lines!(ax, x, y)
+            Makie.colorbuffer(f)
+            p.final_x[][[1, 3, 5, 7]] == Point2.([1, 3, 1, 3], [1, 3, 4, 6])
+        end
+    end
+end

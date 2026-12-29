@@ -726,3 +726,88 @@ end
     @test all(w -> isfinite(w) || isnan(w), nearroom(gapped, 31.5))
     @test all(isfinite, crowdwidths(gapped, (0.375, 10.5), 0.5, 10.5, 1.0, 0.02))
 end
+
+@testitem "Trail and trajectory on date axes" setup = [Setup] begin
+    using Makie.Dates
+    dates = DateTime(2026) .+ Hour.(0:3)
+    for recipe! in (trail!, trajectory!)
+        f = Figure()
+        ax = Axis(f[1, 1])
+        line = lines!(ax, dates, 1:4)
+        @test begin
+            p = recipe!(ax, dates, 1:4)
+            Makie.colorbuffer(f)
+            only(p.plots).converted[] == line.converted[]
+        end
+    end
+end
+
+@testitem "Traces of untyped and date matrices" setup = [Setup] begin
+    using Makie.Dates
+    Z = [1 4; 2 3; 3 2]
+    for spacing in (0, 2)
+        @test traces(1:3, 1:2, Matrix{Any}(Z); spacing).plot.stacked_Z[] == Z .+ [0 spacing]
+    end
+    dates = DateTime(2026) .+ Day.(Z)
+    @test traces(1:3, 1:2, dates).plot.stacked_Z[] == Dates.value.(dates)
+end
+
+@testitem "Traces with custom conversion" setup = [Setup] begin
+    struct Run{T, V}
+        t::T
+        v::V
+    end
+    Makie.convert_arguments(::Type{<:Traces}, r::Run) = (r.t, axes(r.v, 2), r.v)
+    r = Run(1:3, [1.0 3; 2 4; 3 5])
+    @test traces(r).plot.stacked_Z[] == r.v
+    @test traces(r; spacing = 2).plot.stacked_Z[] == r.v .+ [0 2]
+end
+
+@testitem "Shadows with filtered limits" setup = [Setup] begin
+    limits = Iterators.filter(!isnothing, [(0, 3), (2, 5), (4, 7)])
+    p = shadows(1:2, 3:4, 5:6; limits).plot
+    @test all((p.xs[][1][1], p.ys[][1][2], p.zs[][1][3]) .≈ (3, 5, 4))
+end
+
+@testitem "Trace color units" setup = [Setup] begin
+    y = Quantity[1.0u"s", 1500u"ms", 2.0u"s"]
+    Z = [1.0 3 5; 2 4 6]
+    @test traces(1:2, y, Z).plot.final_color[][1:3:end] == [1, 1.5, 2]
+    @test traces(1:2, reverse(y), Z).plot.final_color[][1:3:end] == [2, 1.5, 1]
+    y[2] = 1u"m"
+    @test_throws "DimensionError" traces(1:2, y, Z).plot.final_color[]
+end
+
+@testitem "Trajectory color updates" setup = [Setup] begin
+    f = Figure(size = (200, 100), figure_padding = 0)
+    ax = Axis(f[1, 1]; limits = (0, 3, -1, 1))
+    hidedecorations!(ax)
+    p = trajectory!(ax, [0, 1, 3], zeros(3); linewidth = 8)
+    Makie.colorbuffer(f)
+    @test p.parsed_color[] == [1, 1, 2]
+    red = RGBAf(1, 0, 0, 1)
+    for (color, expected) in ((red, red), (Cycled(2), Makie.wong_colors()[2]))
+        p.color = color
+        pixel = RGBAf(Makie.colorbuffer(f; px_per_unit = 1)[50, 100])
+        @test pixel ≈ RGBAf(expected) atol = 0.01
+    end
+    p.color = [3, 2, 1]
+    Makie.colorbuffer(f)
+    @test only(p.plots).color[] == [3, 2, 1]
+end
+
+@testitem "Traces with negative even offset" setup = [Setup] begin
+    Z = [0.0 2 1; 1 3 2; 0 2 1]
+    # Moving the second trace below the first takes a step of 3.
+    for offset in (-1, -2)
+        p = traces(1:3, 1:3, Z; spacing = :even, offset).plot
+        @test p.stacked_Z[] == Z .+ offset .* [0 3 6]
+    end
+end
+
+@testitem "SpikeRaster Float32 sort keys" setup = [Setup] begin
+    trains = [Float32[1, nextfloat(1.0f0)], Float32[1, 1]]
+    # Only the second sum is exactly 2.
+    @test spikeraster(trains; sortby = sum).plot.ys[] == [2, 2, 1, 1]
+    @test spikeraster(trains; sortby = (s::Vector{Float64}) -> sum(s)).plot.ys[] == [2, 2, 1, 1]
+end
