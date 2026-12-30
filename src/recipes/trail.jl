@@ -156,7 +156,7 @@ function Makie.plot!(plot::Trail{<:Tuple{<:AbstractVector{<:Point}}})
     )
 end
 function Makie.convert_arguments(::Type{<:Trail}, x, y)
-    any(c -> eltype(c) <: Quantity, (x, y)) && return (x, y) # Makie converts the units, then calls this again
+    any(c -> eltype(c) <: Union{Quantity, Makie.Dates.TimeType}, (x, y)) && return (x, y) # let Makie convert the axes first
     return (zippoints(x, y),)
 end
 Makie.convert_arguments(::Type{<:Trail}, x, y, z) = (zippoints(x, y, z),)

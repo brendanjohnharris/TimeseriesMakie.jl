@@ -49,7 +49,10 @@ end
 function Makie.plot!(plot::SpikeRaster{<:Tuple{<:AbstractVector, <:AbstractVector}})
     inputs = [:args, :times, :ids, :sortby, :rev]
     map!(plot.attributes, inputs, [:xs, :ys]) do args, times, ids, sortby, rev
-        rows = _raster_rows(ids, times, sortby, rev, nneurons(args...))     # neuron id → y-row
+        # Sorting spike trains used to sum in Float64. Keep the original coordinates for plotting.
+        t = sortby isa Function && length(args) == 1 && args[1] isa AbstractVector &&
+            eltype(times) <: Union{Float16, Float32} ? Float64.(times) : times
+        rows = _raster_rows(ids, t, sortby, rev, nneurons(args...))     # neuron id → y-row
         return (times, [rows[Int(id)] for id in ids])
     end
     scatter!(plot, plot.attributes, plot.xs, plot.ys; rasterize = pop_rasterize!(plot))

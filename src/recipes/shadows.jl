@@ -49,6 +49,7 @@ function Makie.plot!(plot::Shadows{<:Tuple{<:AbstractVector{<:Point3}}})
         if limits === automatic
             limits = (extrema(_x), extrema(_y), extrema(_z))
         else
+            limits = Tuple(limits)
             length(limits) == 6 && (limits = (limits[1:2], limits[3:4], limits[5:6])) # as for `Axis3`
             limits = map(l -> ustrip.(l), limits) # the points are unitless by conversion
         end

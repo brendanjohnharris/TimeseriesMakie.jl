@@ -108,11 +108,14 @@ Given two arguments, `f` holds the frequencies and `s` the spectral density.
   the `average`) is not positive, since a log axis cannot show them.
 
 - `average` = `median` and `width` = `(q₀.₂₅, q₀.₇₅)`: how a multivariate spectrum is reduced
-  to a line and a band. For the full width of the band, `width` takes a number, a vector with one
-  number per frequency, or a function of each frequency's values, such as `std`. For its two sides,
+  to a line and a band. For the full width of the band, `width` takes a finite nonnegative number,
+  a vector of such numbers (one per frequency), or a function of each frequency's values returning
+  such a number, such as `std`. For its two sides,
   `width` takes a tuple or a pair of numbers (the distances below and above the line) or of
-  functions (the lower and upper bounds). Numbers without units count in the unit of the spectrum; `nothing` draws no band. On a
-  log axis, a band that reaches zero ends below the smallest value instead. `bandalpha` and
+  functions (the lower and upper bounds). Numbers without units count in the unit of the spectrum.
+  A `NaN` width or bound leaves a gap. `nothing` and `false` draw no band.
+  On a log axis, a band that reaches zero ends below the
+  smallest positive value at the plotted frequencies. `bandalpha` and
   `bandcolor` style the result.
 
 _Other attributes are shared with `Makie.Lines`, `Makie.Scatter`, `Makie.Band` and
@@ -127,7 +130,8 @@ function spectrumplot! end
     plotspectrum(x; axis = (), kwargs...)
 
 Plot a spectrum as [`spectrumplot`](@ref) does, into an axis that is additionally given log
-scales, limits covering the positive data, and, where it has none, labels carrying the units of `x`.
+scales, limits covering the positive data, and labels carrying the units of `x`. Reusing the axis
+updates these labels and keeps labels you set yourself.
 Requires the `TimeseriesTools` extension (`using TimeseriesTools`).
 """
 function plotspectrum end
